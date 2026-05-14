@@ -584,11 +584,23 @@ export async function readLoop(
 ```
 
 After copying a slot into `processingBuffer`, `readLoop` checks `FLAG_IS_SLAB_PTR`
-(byte at `FLAGS_OFFSET`). If set: read offset (bytes 8–11, u32 LE) and size (bytes 12–15, u32 LE)
-via `DataView`, copy `slabData.subarray(offset, offset + size)` into a local buffer, call
-`freeSlab(slabHeader, size)`, then pass the payload bytes to `processSlot`. If not set, pass
-`processingBuffer` directly as before. `processSlot` always receives plain payload bytes — it
-never sees slab pointers and its signature `(buf: Uint8Array) => Promise<unknown>` is unchanged.
+(byte at `FLAGS_OFFSET` = index 1). If set: read offset (bytes 8–11, u32 LE) and size
+(bytes 12–15, u32 LE) via `DataView` on `processingBuffer`, then:
+
+```typescript
+const payload = slabData.slice(offset, offset + size); // owned copy — not subarray/view
+freeSlab(slabHeader, size);
+await processSlot(payload);
+```
+
+**Must use `.slice()`, not `.subarray()`**: `.subarray()` returns a view backed by the shared
+slab memory. After `freeSlab`, the main thread may allocate a new event at the same offset
+before `processSlot` finishes awaiting, silently corrupting the in-flight payload. `.slice()`
+allocates a new `Uint8Array` and copies the bytes before the slab pointer is released.
+
+If `FLAG_IS_SLAB_PTR` is not set, pass `processingBuffer` directly as before. `processSlot`
+always receives owned payload bytes and its signature `(buf: Uint8Array) => Promise<unknown>`
+is unchanged.
 
 The same `FLAG_IS_SLAB_PTR` dereferencing logic applies inside `drainRemainingSlots` — it
 receives the same `slabHeader` and `slabData` parameters and performs identical checks on every
