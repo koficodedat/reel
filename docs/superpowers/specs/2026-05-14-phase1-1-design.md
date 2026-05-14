@@ -1,0 +1,555 @@
+# Phase 1.1 — Config + Hardened Recorder Design
+
+> **Source of truth**: All architectural decisions, config fields, validation rules, state machine
+> transitions, and slab protocol are derived from `docs/DESIGN.md` (v6). Consult that document
+> for rationale; this spec documents scope, structure, and implementation decisions for Phase 1.1.
+
+---
+
+## Goal
+
+Extend the Worker lifecycle prototype into a hardened recorder foundation: a full config system
+with sensible defaults, a complete state machine, the overflow slab, SSR safety, and timestamp
+branded types. This unblocks Phase 1.2 (DOM + event recording) which needs config, state machine
+transitions, and slab allocation to be in place before any real events flow.
+
+## Scope
+
+**In scope:**
+- Config types, defaults, mode presets, deep-merge resolver, validation
+- Full state machine with transition table (6 states including `discarded`)
+- `RecorderError` typed error class
+- Worker ready timeout
+- Full stop sequence hardening (per DESIGN.md §2.4)
+- `discard()` as terminal state — Worker terminate + dispatcher deregister only (no storage cleanup — deferred to Phase 1.3)
+- Overflow slab — CAS-bounded bump allocator (SAB 2, per DESIGN.md §2.3)
+- Timestamp branded types (`Ts`, `At`, `Ms`)
+- SSR-safe `NoOpRecorder`
+- Wire everything into `recorder.ts`
+
+**Out of scope (deferred):**
+- DOM observer, event capturer, CSS recording — Phase 1.2
+- Real Worker serializer, binary format, IndexedDB — Phase 1.3
+- Storage cleanup in `discard()` (local delete, remote DELETE) — Phase 1.3
+- Replay engine, player UI — Phase 1.4
+- Remote streaming, OPFS, compaction — Phase 4
+
+---
+
+## Architecture
+
+### File Structure
+
+**New files:**
+
+| File | Responsibility |
+|------|----------------|
+| `src/config/types.ts` | `SessionRecorderConfig`, `DeepPartial<T>`, `RecorderErrorCode` |
+| `src/config/defaults.ts` | `BASE_DEFAULTS` constant + `MODE_PRESETS` override tables |
+| `src/config/resolve.ts` | `resolveConfig(partial)` — merge presets → merge user → validate |
+| `src/config/validate.ts` | 6 validation rules; each throws `RecorderError('invalid-config')` |
+| `src/state-machine.ts` | `VALID_TRANSITIONS` table + `assertTransition()` guard |
+| `src/errors.ts` | `RecorderError` class with typed `code` + optional `detail` |
+| `src/transport/slab.ts` | `allocSlab`, `freeSlab`, `createSlabViews` |
+| `src/types/timestamps.ts` | Branded types `Ts`, `At`, `Ms` + constructors `ts()`, `at()`, `ms()` |
+| `src/no-op-recorder.ts` | `NoOpRecorder` — full `Recorder` interface, all methods resolve |
+
+**Modified files:**
+
+| File | Changes |
+|------|---------|
+| `src/recorder.ts` | Wire `resolveConfig`, `assertTransition`, ready timeout, full stop sequence, `discard()` |
+| `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
+| `src/worker/serializer.ts` | `processSlot` — check `FLAG_IS_SLAB_PTR`, read from slab region if set |
+| `src/transport/sab-constants.ts` | Add `SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY` |
+| `src/index.ts` | Export new public types |
+
+---
+
+## Section 1: Config System
+
+### Types (`src/config/types.ts`)
+
+Full `SessionRecorderConfig` — every field present, no optionals. Mirrors DESIGN.md §3 exactly.
+Callers pass `DeepPartial<SessionRecorderConfig>` to `createRecorder()`.
+
+```typescript
+export type DeepPartial<T> = {
+  [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
+};
+
+export interface SessionRecorderConfig {
+  mode: 'lightweight' | 'standard' | 'full' | 'debug';
+
+  session: {
+    maxDuration: number | 'unlimited';
+    expiresAfter: number | null;
+    expiryGracePeriodMs: Ms;
+    maxSizeBytes: number | 'unlimited';
+    onMaxSize: 'stop' | 'drop-oldest-chunks' | 'downgrade-mode' | 'warn-and-continue';
+    onMaxSizeAtMinMode: 'stop' | 'warn-and-continue';
+    onQuotaExhausted: 'prune-aggressive' | 'fallback-remote' | 'stop';
+    snapshotFetchTimeoutMs: Ms;
+    fallbackToHrefOnFetchFailure: boolean;
+  };
+
+  worker: {
+    strategy: 'inline-blob' | 'external' | 'provided';
+    url?: string;
+    worker?: Worker;
+    factory?: () => Worker;
+    heartbeatIntervalMs: Ms;
+    heartbeatTimeoutMs: Ms;
+    readyTimeoutMs: Ms;
+    stopTimeoutMs: Ms;
+    batchSizeMs: Ms;
+  };
+
+  canvas: {
+    enabled: boolean;
+    webgl: boolean;
+    targetFPS: number;
+    quality: 'exact' | 'adaptive';
+    mask: boolean;
+    maskSelectors: string[];
+  };
+
+  replay: {
+    animationSync: 'frame-perfect' | 'approximate';
+    approximateDropThreshold: number;
+    defaultSpeed: number;
+    allowScrubbing: boolean;
+    fastForwardCoalesce: boolean;
+  };
+
+  storage: {
+    type: 'local' | 'remote' | 'both';
+    local?: {
+      driver: 'indexeddb' | 'opfs';
+      compressionLevel: 0 | 1 | 2;
+    };
+    remote?: {
+      endpoint: string;
+      protocol: 'websocket' | 'http-batch';
+      batchIntervalMs: Ms;
+      retryAttempts: number;
+      retryBackoffMs: Ms;
+      onRetryExhausted: 'drop' | 'emit-error' | 'fallback-local';
+    };
+    checkpointInterval: {
+      domMs: Ms;
+      webglMs: Ms;
+    };
+  };
+
+  eventQueue: {
+    capacity: number;
+    slotSizeBytes: number;
+    onOverflow: 'drop-newest' | 'drop-oldest' | 'warn-and-continue';
+  };
+
+  mc: {
+    bufferCount: number;
+    batchSizeBytes: number;
+  };
+
+  privacy: {
+    maskInputs: boolean;
+    maskSelectors: string[];
+    blockSelectors: string[];
+    captureClipboardContent: boolean;
+    captureDragContent: boolean;
+    redactUrlParams: string[];
+    redactUrlParamsPattern?: RegExp;
+  };
+
+  captureEventsAt: 'document' | 'window' | 'both';
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+  plugins: unknown[];  // typed properly in Phase 5b
+}
+```
+
+### Defaults (`src/config/defaults.ts`)
+
+```typescript
+export const BASE_DEFAULTS: SessionRecorderConfig = {
+  mode: 'standard',
+  session: {
+    maxDuration: 'unlimited',
+    expiresAfter: null,
+    expiryGracePeriodMs: ms(3_600_000),
+    maxSizeBytes: 'unlimited',
+    onMaxSize: 'stop',
+    onMaxSizeAtMinMode: 'stop',
+    onQuotaExhausted: 'prune-aggressive',
+    snapshotFetchTimeoutMs: ms(3000),
+    fallbackToHrefOnFetchFailure: true,
+  },
+  worker: {
+    strategy: 'inline-blob',
+    heartbeatIntervalMs: ms(1000),
+    heartbeatTimeoutMs: ms(5000),
+    readyTimeoutMs: ms(10_000),
+    stopTimeoutMs: ms(5000),
+    batchSizeMs: ms(1000),
+  },
+  canvas: {
+    enabled: true,
+    webgl: false,
+    targetFPS: 24,
+    quality: 'adaptive',
+    mask: false,
+    maskSelectors: [],
+  },
+  replay: {
+    animationSync: 'approximate',
+    approximateDropThreshold: 2.0,
+    defaultSpeed: 1,
+    allowScrubbing: true,
+    fastForwardCoalesce: true,
+  },
+  storage: {
+    type: 'local',
+    local: { driver: 'indexeddb', compressionLevel: 1 },
+    checkpointInterval: { domMs: ms(5000), webglMs: ms(30_000) },
+  },
+  eventQueue: {
+    capacity: 8192,
+    slotSizeBytes: 256,
+    onOverflow: 'drop-newest',
+  },
+  mc: {
+    bufferCount: 2,
+    batchSizeBytes: 256_000,
+  },
+  privacy: {
+    maskInputs: false,
+    maskSelectors: [],
+    blockSelectors: [],
+    captureClipboardContent: false,
+    captureDragContent: false,
+    redactUrlParams: ['token', 'api_key', 'apikey', 'session', 'code', 'state', 'signin', 'auth'],
+  },
+  captureEventsAt: 'both',
+  logLevel: 'warn',
+  plugins: [],
+};
+
+export const MODE_PRESETS: Record<SessionRecorderConfig['mode'], DeepPartial<SessionRecorderConfig>> = {
+  lightweight: { canvas: { enabled: false, webgl: false } },
+  standard:    { canvas: { enabled: true,  webgl: false } },
+  full:        { canvas: { enabled: true,  webgl: true  } },
+  debug:       { canvas: { enabled: true,  webgl: true  }, logLevel: 'debug' },
+};
+```
+
+### Resolver (`src/config/resolve.ts`)
+
+Three-step merge — base defaults → mode preset → user overrides. Deep merge preserves nested
+fields the caller didn't specify:
+
+```typescript
+export function resolveConfig(partial: DeepPartial<SessionRecorderConfig>): SessionRecorderConfig {
+  const mode = partial.mode ?? BASE_DEFAULTS.mode;
+  const preset = MODE_PRESETS[mode];
+  const merged = deepMerge(deepMerge(BASE_DEFAULTS, preset), partial) as SessionRecorderConfig;
+  validateConfig(merged);
+  return merged;
+}
+```
+
+`deepMerge(target, source)` — plain recursive merge: for each key in `source`, if both values are
+plain objects recurse; otherwise `source` value wins. Arrays are replaced wholesale (not
+concatenated). Does not mutate either argument.
+
+### Validation (`src/config/validate.ts`)
+
+All 6 violations from DESIGN.md §3. Each throws `RecorderError('invalid-config', { field, reason })`:
+
+| Check | Field | Reason |
+|-------|-------|--------|
+| `heartbeatTimeoutMs < heartbeatIntervalMs * 2` | `worker.heartbeatTimeoutMs` | Would fire before first heartbeat |
+| `strategy === 'provided'` without `worker` or `factory` | `worker` | Required field missing |
+| `strategy === 'external'` without `url` | `worker.url` | Required field missing |
+| `storage.type === 'remote'` without `storage.remote.endpoint` | `storage.remote.endpoint` | Required field missing |
+| `eventQueue.slotSizeBytes < 32` | `eventQueue.slotSizeBytes` | Must hold 8-byte header + payload |
+| `eventQueue.capacity` not a power of 2 | `eventQueue.capacity` | Required for bitmask modulo |
+
+---
+
+## Section 2: State Machine
+
+### States and Transitions (`src/state-machine.ts`)
+
+```typescript
+export type RecorderState =
+  | 'idle' | 'starting' | 'recording'
+  | 'stopping' | 'stopped'
+  | 'discarding' | 'discarded';
+
+export const VALID_TRANSITIONS: Record<RecorderState, RecorderState[]> = {
+  idle:       ['starting'],
+  starting:   ['recording', 'stopped'],  // stopped on ready-timeout
+  recording:  ['stopping', 'discarding'],
+  stopping:   ['stopped'],
+  stopped:    [],
+  discarding: ['discarded'],
+  discarded:  [],
+};
+
+export function assertTransition(from: RecorderState, to: RecorderState): void {
+  if (!VALID_TRANSITIONS[from].includes(to)) {
+    throw new RecorderError('invalid-transition', { from, to });
+  }
+}
+```
+
+### RecorderError (`src/errors.ts`)
+
+```typescript
+export type RecorderErrorCode =
+  | 'invalid-config'
+  | 'invalid-transition'
+  | 'invalid-state'
+  | 'worker-init-timeout'
+  | 'worker-stop-timeout'
+  | 'worker-crash'
+  | 'recorder-terminated';
+
+export class RecorderError extends Error {
+  constructor(
+    public readonly code: RecorderErrorCode,
+    public readonly detail?: Record<string, unknown>,
+  ) {
+    super(`RecorderError: ${code}`);
+    this.name = 'RecorderError';
+  }
+}
+```
+
+### Behavioral Rules
+
+**`start()`**
+- State must be `idle`; throws `RecorderError('recorder-terminated')` if `stopped` or `discarded`
+- Concurrent calls while `starting`: return same in-flight promise
+- Spawns Worker, starts `readyTimeoutMs` timer
+- On ready timeout: `worker.terminate()`, transition `starting → stopped`, reject with
+  `RecorderError('worker-init-timeout', { recoverable: false })`
+- On `ready` message: send `init`, start heartbeat monitor, transition `starting → recording`
+
+**`stop()`**
+- If `stopping` or `stopped`: return same in-flight promise (idempotent)
+- Sets `dispatcher.active = false`
+- `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`
+- Awaits `worker-stopped` message with `stopTimeoutMs` timeout
+- On timeout: `RecorderError('worker-stop-timeout')`, `worker.terminate()`
+- On clean stop: unregister dispatcher, emit `on('stop')`, resolve with `{ id, durationMs, totalBytes }`
+- Transition `recording → stopping → stopped`
+
+**`discard()`**
+- If `discarding` or `discarded`: return same in-flight promise (idempotent)
+- Sets `dispatcher.active = false`
+- `worker.terminate()` immediately (no drain)
+- Unregisters dispatcher from `globalDispatchers`
+- Emits `on('discarded')`
+- Transition `recording → discarding → discarded`
+- Storage cleanup (delete local chunks) deferred to Phase 1.3
+
+**`addMetadata()`**
+- Valid in `idle` or `recording` only; throws `RecorderError('invalid-state')` otherwise
+
+---
+
+## Section 3: Overflow Slab
+
+### Layout (`src/transport/sab-constants.ts` additions)
+
+```typescript
+export const SLAB_WRITE_PTR = 0;
+export const SLAB_READ_PTR  = 1;
+export const SLAB_HEADER_BYTE_SIZE = 64;
+export const SLAB_CAPACITY = 2 * 1024 * 1024;  // 2MB data region
+```
+
+SAB 2 total size: `SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY` bytes.
+
+### API (`src/transport/slab.ts`)
+
+```typescript
+export interface SlabViews {
+  slabHeader: Int32Array;
+  slabData: Uint8Array;
+}
+
+export function createSlabViews(sab: SharedArrayBuffer): SlabViews {
+  return {
+    slabHeader: new Int32Array(sab, 0, SLAB_HEADER_BYTE_SIZE / 4),
+    slabData:   new Uint8Array(sab, SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY),
+  };
+}
+
+// Main thread — returns byte offset into slabData, or null if full.
+export function allocSlab(slabHeader: Int32Array, size: number): number | null {
+  while (true) {
+    const writePtr = Atomics.load(slabHeader, SLAB_WRITE_PTR);
+    const readPtr  = Atomics.load(slabHeader, SLAB_READ_PTR);
+    if (writePtr - readPtr + size > SLAB_CAPACITY) return null;
+    if (
+      Atomics.compareExchange(slabHeader, SLAB_WRITE_PTR, writePtr, writePtr + size) === writePtr
+    ) {
+      return writePtr % SLAB_CAPACITY;
+    }
+  }
+}
+
+// Worker — advance read pointer after consuming a slab-backed slot.
+export function freeSlab(slabHeader: Int32Array, size: number): void {
+  Atomics.add(slabHeader, SLAB_READ_PTR, size);
+}
+```
+
+### Integration with `writeSlot` and `processSlot`
+
+`writeSlot` in `sab.ts`: if `data.byteLength > PAYLOAD_MAX`, call `allocSlab`. On `null`, apply
+`onOverflow` policy and return `false`. On success, encode the slab pointer into the slot payload
+using a `DataView` — offset as u32 at bytes 8–11, size as u32 at bytes 12–15 (little-endian) —
+and set `FLAG_IS_SLAB_PTR` in the flags byte. Using two separate u32 fields handles the full
+2MB offset range (max ~2,097,151 — requires 21 bits, exceeds what a 16-bit field can hold).
+
+`processSlot` in `serializer.ts`: check `FLAG_IS_SLAB_PTR`. If set, read offset (bytes 8–11,
+u32 LE) and size (bytes 12–15, u32 LE) via `DataView`, read from
+`slabData.subarray(offset, offset + size)`, call `freeSlab(slabHeader, size)` after processing.
+
+---
+
+## Section 4: Timestamp Branded Types
+
+### Types (`src/types/timestamps.ts`)
+
+```typescript
+declare const __ts: unique symbol;
+declare const __at: unique symbol;
+declare const __ms: unique symbol;
+
+export type Ts = number & { readonly [__ts]: true };   // performance.now() ms, session-relative
+export type At = number & { readonly [__at]: true };   // Date.now() ms, unix wall-clock
+export type Ms = number & { readonly [__ms]: true };   // duration ms, clock-independent
+
+export const ts = (n: number): Ts => n as Ts;
+export const at = (n: number): At => n as At;
+export const ms = (n: number): Ms => n as Ms;
+```
+
+All timestamp fields in `SessionRecorderConfig` and recorder public types use these branded types.
+Internal code always constructs via `ts(performance.now())`, `at(Date.now())`, `ms(value)` — raw
+number assignment to a branded field is a compile-time error.
+
+---
+
+## Section 5: SSR-Safe NoOpRecorder
+
+### Detection (`src/no-op-recorder.ts`)
+
+```typescript
+export function isSSR(): boolean {
+  return typeof window === 'undefined';
+}
+```
+
+Called at the top of `createRecorder()`. Returns `NoOpRecorder` immediately if true — no Worker,
+no SAB, no DOM access.
+
+### NoOpRecorder
+
+Implements full `Recorder` interface. All methods resolve without throwing:
+
+- `start()` → resolves with `{ id: 'noop', startAt: at(0) }`
+- `stop()` → resolves with `{ id: 'noop', durationMs: ms(0), totalBytes: 0 }`
+- `discard()` → resolves
+- `getStats()` → returns zeroed stats object
+- `on()`, `off()` → no-op, return `this`
+- `addMetadata()` → no-op, returns `this`
+- `writeEvent()` → returns `false`
+
+---
+
+## Section 6: Testing Strategy
+
+### Tier 1 — Vitest (forks pool)
+
+**`test/config.test.ts`**
+- `resolveConfig({})` returns all base defaults
+- `resolveConfig({ mode: 'lightweight' })` disables canvas
+- User override wins over preset: `resolveConfig({ mode: 'standard', canvas: { enabled: false } })` → canvas disabled
+- Deep merge preserves unspecified nested fields
+- All 6 validation rules throw `RecorderError('invalid-config')` with correct `field` in `detail`
+
+**`test/state-machine.test.ts`**
+- Every entry in `VALID_TRANSITIONS` succeeds via `assertTransition`
+- Every transition NOT in the table throws `RecorderError('invalid-transition', { from, to })`
+- Terminal states (`stopped`, `discarded`) have empty transition arrays
+
+**`test/slab.test.ts`**
+- `allocSlab` returns correct byte offset for sequential allocs
+- Capacity check: `allocSlab` returns `null` when full
+- `freeSlab` advances `SLAB_READ_PTR` by correct amount
+- Space is reusable after `freeSlab` (write - read < capacity again)
+- `FLAG_IS_SLAB_PTR` round-trip: `writeSlot` with oversized payload → `processSlot` reads correct bytes from slab
+
+**`test/recorder-hardened.test.ts`**
+- Ready timeout: Worker that never posts `ready` → `start()` rejects with `worker-init-timeout` within `readyTimeoutMs`; `worker.terminate()` called
+- `stop()` idempotency: concurrent calls return same promise
+- `discard()` in `recording`: Worker terminated immediately; dispatcher unregistered; `on('discarded')` fires
+- `addMetadata()` throws `invalid-state` after `stop()`
+- `start()` after `stopped` throws `recorder-terminated`
+
+**`test/timestamps.test.ts`**
+- `ts(100)` produces a value equal to `100` at runtime
+- TypeScript compile-time errors verified via `expect-type` for wrong-brand assignments
+
+**`test/no-op-recorder.test.ts`**
+- All `NoOpRecorder` methods resolve without throwing
+- `writeEvent()` returns `false`
+- `on()` / `off()` are callable without error
+
+### Tier 2 — Playwright (real Chromium)
+
+**`test/tier2/config-integration.spec.ts`**
+- `createRecorder({ mode: 'standard' })` → `start()` → heartbeat flows → `stop()` completes within `stopTimeoutMs`
+- Invalid config (`heartbeatTimeoutMs` too low) throws synchronously before Worker spawns
+
+**`test/tier2/ready-timeout.spec.ts`**
+- Worker that hangs on `init` (never posts `ready`) causes `start()` to reject within `readyTimeoutMs`
+
+### Existing tests stay green
+All 32 prototype Tier 1 and 6 Tier 2 tests pass without modification.
+
+---
+
+## Section 7: Exit Criteria
+
+- `createRecorder({ mode: 'lightweight' })` resolves config with canvas disabled
+- `createRecorder({ mode: 'standard', worker: { heartbeatTimeoutMs: ms(500) } })` — user override wins
+- All 6 validation violations throw `RecorderError('invalid-config')` with correct `field`
+- Every invalid state machine transition throws `RecorderError('invalid-transition')` with `from`/`to`
+- `start()` after `stopped` throws `RecorderError('recorder-terminated')`
+- `stop()` concurrent calls return same promise; `discard()` same
+- Ready timeout fires `worker.terminate()` and rejects `start()` within `readyTimeoutMs`
+- Oversized payload writes to slab; `FLAG_IS_SLAB_PTR` set; Worker reads from slab correctly
+- `allocSlab` returns `null` when full; space reusable after `freeSlab`
+- `createRecorder()` in Node.js context returns `NoOpRecorder`; all methods resolve
+- All 32 + 6 prototype tests still pass
+
+---
+
+## Known Follow-ups (not blocking Phase 1.1)
+
+These are the four important issues (I1–I4) carried forward from the prototype final review:
+
+- **I1** — Final `flushTick()` before `worker.terminate()` on MC stop path
+- **I2** — `initiateStop` onmessage swap could clobber MC's `buffer-returned` handler
+- **I3** — `HEARTBEAT_TS` not zeroed after respawn
+- **I4** — No Tier 2 test for inline-blob heartbeat behavior
+
+These are addressed in Phase 1.1 implementation only if they surface as test failures.
+Otherwise they carry forward to Phase 1.2.
