@@ -91,7 +91,7 @@ export type DeepPartial<T> = T extends Array<any>
   ? { [K in keyof T]?: DeepPartial<T[K]> }
   : T;
 
-// Public input type — callers pass DeepPartial<SessionRecorderConfigInput> to createRecorder().
+// Public input type — callers pass this directly to createRecorder(); already fully optional by design.
 // Duration fields use plain number; no branded type imports required from callers.
 export interface SessionRecorderConfigInput {
   mode?: 'lightweight' | 'standard' | 'full' | 'debug';
@@ -393,15 +393,15 @@ export class RecorderError extends Error {
 - If `stopping`: return the same in-flight promise (concurrent calls share one drain)
 - If `stopped`: return a new `Promise.resolve()` (stop already completed; no in-flight promise exists)
 - Sets `dispatcher.active = false`
-- `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`
-- Awaits `worker-stopped` message with `stopTimeoutMs` timeout
-- On timeout: `worker.terminate()`, transition `stopping → stopped`, emit `RecorderError('worker-stop-timeout')`
-- On clean stop: unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
+- **SAB transport**: `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`; await `worker-stopped` message within `stopTimeoutMs`
+  - On timeout: `worker.terminate()`, emit `RecorderError('worker-stop-timeout')`, transition `stopping → stopped`
+  - On clean stop: unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
+- **MC transport**: no SAB header — `worker.terminate()` immediately, unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
 - Transition path: `recording → stopping → stopped`
 
 **`discard()`**
 - From `idle` or `starting`: throws `RecorderError('invalid-transition')` — only valid from `recording`
-- If `discarding` or `discarded`: return same in-flight promise (idempotent)
+- If `discarding`: return same in-flight promise. If `discarded`: return fresh `Promise.resolve()` (terminal — no in-flight promise exists)
 - Sets `dispatcher.active = false`
 - `worker.terminate()` immediately (no drain)
 - Unregisters dispatcher from `globalDispatchers`
@@ -471,7 +471,7 @@ const sab2 = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
 const { slabHeader, slabData } = createSlabViews(sab2);
 ```
 
-The `init` message sent to the Worker gains a `sab2` field. Update `InitMessage` in `worker.ts`:
+The `init` message sent to the Worker gains a `sab2` field. Update `InitMessage` in `worker.ts`. This applies to **both** the initial `start()` send and the crash-recovery re-init in `handleCrash` — the respawned Worker receives the same SAB 2 reference (the slab is preserved across respawns):
 
 ```typescript
 interface InitMessage {
@@ -536,6 +536,10 @@ via `DataView`, copy `slabData.subarray(offset, offset + size)` into a local buf
 `freeSlab(slabHeader, size)`, then pass the payload bytes to `processSlot`. If not set, pass
 `processingBuffer` directly as before. `processSlot` always receives plain payload bytes — it
 never sees slab pointers and its signature `(buf: Uint8Array) => Promise<unknown>` is unchanged.
+
+The same `FLAG_IS_SLAB_PTR` dereferencing logic applies inside `drainRemainingSlots` — it
+receives the same `slabHeader` and `slabData` parameters and performs identical checks on every
+slot it drains after the stop flag is set.
 
 ---
 
@@ -642,7 +646,7 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
 - Capacity check: `allocSlab` returns `null` when full
 - `freeSlab` advances `SLAB_READ_PTR` by correct amount
 - Space is reusable after `freeSlab` (write - read < capacity again)
-- `FLAG_IS_SLAB_PTR` round-trip: `writeSlot` with oversized payload → `processSlot` reads correct bytes from slab
+- `FLAG_IS_SLAB_PTR` round-trip: `writeSlot` with oversized payload → `readLoop` dereferences slab pointer and delivers plain payload bytes to `processSlot`
 
 **`test/recorder-hardened.test.ts`**
 - Ready timeout: Worker that never posts `ready` → `start()` rejects with `worker-init-timeout` within `readyTimeoutMs`; `worker.terminate()` called
@@ -671,7 +675,12 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
   that stays silent) causes `start()` to reject with `worker-init-timeout` within `readyTimeoutMs`
 
 ### Existing tests stay green
-All 32 prototype Tier 1 and 6 Tier 2 tests pass without modification.
+All 32 prototype Tier 1 and 6 Tier 2 tests pass. Exception: any prototype test that calls
+`writeSlot` directly must be updated to the new 6-parameter signature
+`(header, slots, data, slabHeader, slabData, onOverflow)` — the old 4-parameter form
+`(header, slots, data, capacity)` is replaced. Similarly, every call site in `recorder.ts`
+(the `writeEvent` method) must be updated to pass `slabHeader`, `slabData`, and
+`config.eventQueue.onOverflow` in place of `capacity`.
 
 ---
 
