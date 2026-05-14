@@ -247,7 +247,7 @@ describe('takeSnapshot — adoptedSheets', () => {
     // document.adoptedStyleSheets own-property not set → reads undefined → caught by outer try
     const root = document.createElement('div');
     const event = takeSnapshot(root, []);
-    expect(Array.isArray(event.adoptedSheets)).toBe(true);
+    expect(event.adoptedSheets).toHaveLength(0);
   });
 });
 
@@ -258,9 +258,9 @@ describe('takeSnapshot — viewport and scroll', () => {
     const root = document.createElement('div');
     const event = takeSnapshot(root, []);
 
-    expect(typeof event.scrollX).toBe('number');
-    expect(typeof event.scrollY).toBe('number');
-    expect(typeof event.viewportWidth).toBe('number');
-    expect(typeof event.viewportHeight).toBe('number');
+    expect(Number.isFinite(event.scrollX)).toBe(true);
+    expect(Number.isFinite(event.scrollY)).toBe(true);
+    expect(Number.isFinite(event.viewportWidth)).toBe(true);
+    expect(Number.isFinite(event.viewportHeight)).toBe(true);
   });
 });
