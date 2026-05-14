@@ -1,0 +1,90 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { installRecording, uninstallRecording } from '../../src/recording/index.js';
+import { globalDispatchers } from '../../src/dispatcher.js';
+import type { Dispatcher } from '../../src/dispatcher.js';
+import type { RecordingEvent } from '../../src/recording/events.js';
+import { resolveConfig } from '../../src/config/resolve.js';
+
+const defaultConfig = resolveConfig({});
+
+let dispatcher: Dispatcher;
+let events: RecordingEvent[];
+
+beforeEach(() => {
+  events = [];
+  dispatcher = { active: true, record: (e) => events.push(e) };
+  globalDispatchers.add(dispatcher);
+  installRecording(defaultConfig);
+});
+
+afterEach(() => {
+  uninstallRecording();
+  globalDispatchers.delete(dispatcher);
+});
+
+describe('Recording coordinator — lifecycle', () => {
+  it('records node-added after install', async () => {
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+    expect(events.some(e => e.type === 'node-added')).toBe(true);
+    document.body.removeChild(div);
+  });
+
+  it('stops recording after uninstall', async () => {
+    uninstallRecording(); // brings refCount to 0
+    events.length = 0;
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+    expect(events.filter(e => e.type === 'node-added')).toHaveLength(0);
+    document.body.removeChild(div);
+    installRecording(defaultConfig); // restore for afterEach
+  });
+
+  it('uninstallRecording before installRecording is a no-op', () => {
+    uninstallRecording(); // count → 0
+    uninstallRecording(); // count would go negative — must clamp at 0
+    expect(() => uninstallRecording()).not.toThrow();
+    installRecording(defaultConfig); // restore for afterEach
+  });
+});
+
+describe('Recording coordinator — reference counting', () => {
+  it('second installRecording does not reset patches; first uninstall keeps recording', async () => {
+    const events2: RecordingEvent[] = [];
+    const d2: Dispatcher = { active: true, record: (e) => events2.push(e) };
+    globalDispatchers.add(d2);
+    installRecording(defaultConfig); // refCount → 2
+
+    uninstallRecording(); // refCount → 1 — should still record
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+    expect(events.some(e => e.type === 'node-added')).toBe(true);
+    document.body.removeChild(div);
+
+    uninstallRecording(); // refCount → 0 — actually disconnects
+    globalDispatchers.delete(d2);
+  });
+});
+
+describe('Recording coordinator — SSR guard', () => {
+  it('installRecording is a no-op when document is undefined', () => {
+    vi.stubGlobal('document', undefined);
+    expect(() => installRecording(defaultConfig)).not.toThrow();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('Recording coordinator — dispatcher active gate', () => {
+  it('inactive dispatcher receives no events even while observer is connected', async () => {
+    dispatcher.active = false;
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+    expect(events.filter(e => e.type === 'node-added')).toHaveLength(0);
+    dispatcher.active = true;
+    document.body.removeChild(div);
+  });
+});
