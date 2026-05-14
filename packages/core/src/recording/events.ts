@@ -18,7 +18,18 @@ export type CSSInsertEvent   = { type: 'css-insert';   sheetId: number; rule: st
 export type CSSDeleteEvent   = { type: 'css-delete';   sheetId: number; index: number; ts: number }
 export type CSSReplaceEvent  = { type: 'css-replace';  sheetId: number; text: string; ts: number }
 
+export type FullSnapshotEvent = {
+  type: 'full-snapshot';
+  node: SerializedNode;        // serialized document.documentElement subtree
+  adoptedSheets: string[];     // cssText per sheet in document.adoptedStyleSheets at snapshot time
+  scrollX: number;             // window.scrollX
+  scrollY: number;             // window.scrollY
+  viewportWidth: number;       // window.innerWidth
+  viewportHeight: number;      // window.innerHeight
+};
+
 export type RecordingEvent =
+  | FullSnapshotEvent
   | NodeAddedEvent | NodeRemovedEvent | AttrChangeEvent | CharDataEvent
   | PointerEvent_ | KeyboardEvent_ | InputEvent_ | FocusEvent_ | ScrollEvent_
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
@@ -30,14 +41,13 @@ export interface FormState {
   liveSelectedIndex?: number;
 }
 
-// Minimal shape for Phase 1.2 — full schema added in Phase 1.3
 export interface SerializedNode {
-  nodeType: number;
-  tagName?: string;
-  attributes?: Record<string, string>;
-  childNodes?: SerializedNode[];
-  textContent?: string;
-  nodeId: number;
-  blocked?: boolean;
-  formState?: FormState;
+  nodeType: number;                        // Node.ELEMENT_NODE (1) or Node.TEXT_NODE (3)
+  tagName?: string;                        // element nodes only; lowercase
+  attributes?: Record<string, string>;     // element nodes only; post-sanitization
+  childNodes?: SerializedNode[];           // element nodes only
+  textContent?: string;                    // text nodes only
+  nodeId: number;                          // always present; assigned by nodeRegistry
+  blocked?: true;                          // node replaced by a placeholder (blockSelectors privacy mask OR script/noscript security replacement)
+  formState?: FormState;                   // input/textarea/select elements only
 }
