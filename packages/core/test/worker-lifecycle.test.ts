@@ -103,3 +103,42 @@ describe('readLoop', () => {
     expect(ts).toBeGreaterThanOrEqual(before);
   });
 });
+
+import { spawnWorker } from '../src/lifecycle/spawner.js';
+import type { WorkerStrategy } from '../src/lifecycle/spawner.js';
+
+// Tier 1: validate config and factory paths only.
+// Real Worker construction is tested in Tier 2 Playwright tests.
+describe('spawnWorker config validation', () => {
+  it('throws for external strategy without url', () => {
+    expect(() =>
+      spawnWorker({ strategy: 'external' } as WorkerStrategy),
+    ).toThrow('external strategy requires url');
+  });
+
+  it('throws for provided strategy without worker or factory', () => {
+    expect(() =>
+      spawnWorker({ strategy: 'provided' } as WorkerStrategy),
+    ).toThrow('provided strategy requires worker or factory');
+  });
+
+  it('provided + factory: calls factory and returns canRespawn true', () => {
+    const mockWorker = {} as Worker;
+    const result = spawnWorker({ strategy: 'provided', factory: () => mockWorker });
+    expect(result.worker).toBe(mockWorker);
+    expect(result.canRespawn).toBe(true);
+  });
+
+  it('provided + bare worker: returns canRespawn false', () => {
+    const mockWorker = {} as Worker;
+    const result = spawnWorker({ strategy: 'provided', worker: mockWorker });
+    expect(result.worker).toBe(mockWorker);
+    expect(result.canRespawn).toBe(false);
+  });
+
+  it('provided + bare worker: respawn() throws', () => {
+    const mockWorker = {} as Worker;
+    const result = spawnWorker({ strategy: 'provided', worker: mockWorker });
+    expect(() => result.respawn()).toThrow();
+  });
+});
