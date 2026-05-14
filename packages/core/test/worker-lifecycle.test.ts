@@ -55,15 +55,16 @@ describe('readLoop', () => {
 
     const data = new Uint8Array(SLOT_SIZE);
     data[0] = 7;
-    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
-    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
+    const { slabHeader: sh, slabData: sd } = makeSlab();
+    writeSlot(header, slots, data, CAPACITY, sh, sd, 'drop-newest');
+    writeSlot(header, slots, data, CAPACITY, sh, sd, 'drop-newest');
 
     Atomics.store(header, STOP, 1);
     Atomics.notify(header, TAIL, 1);
 
     await readLoop(header, slots, CAPACITY, async (buf) => {
       processed.push(buf[0] ?? 0);
-    });
+    }, slabHeader, slabData);
 
     expect(processed.length).toBe(2);
     expect(processed[0]).toBe(7);
@@ -75,14 +76,15 @@ describe('readLoop', () => {
     const headDuringProcess: number[] = [];
 
     const data = new Uint8Array(SLOT_SIZE);
-    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
+    const { slabHeader: sh, slabData: sd } = makeSlab();
+    writeSlot(header, slots, data, CAPACITY, sh, sd, 'drop-newest');
 
     Atomics.store(header, STOP, 1);
     Atomics.notify(header, TAIL, 1);
 
     await readLoop(header, slots, CAPACITY, async () => {
       headDuringProcess.push(Atomics.load(header, HEAD));
-    });
+    }, slabHeader, slabData);
 
     expect(headDuringProcess[0]).toBe(0); // HEAD not yet advanced during processSlot
     expect(Atomics.load(header, HEAD)).toBe(1); // advanced after
@@ -90,24 +92,26 @@ describe('readLoop', () => {
 
   it('exits cleanly when STOP is set with empty buffer', async () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
 
     Atomics.store(header, STOP, 1);
     Atomics.notify(header, TAIL, 1);
 
     const processed: number[] = [];
-    await readLoop(header, slots, CAPACITY, async () => { processed.push(1); });
+    await readLoop(header, slots, CAPACITY, async () => { processed.push(1); }, slabHeader, slabData);
 
     expect(processed.length).toBe(0);
   });
 
   it('writes heartbeat at start of each iteration', async () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
 
     Atomics.store(header, STOP, 1);
     Atomics.notify(header, TAIL, 1);
 
     const before = Math.floor(performance.now());
-    await readLoop(header, slots, CAPACITY, async () => {});
+    await readLoop(header, slots, CAPACITY, async () => {}, slabHeader, slabData);
     const ts = Atomics.load(header, HEARTBEAT_TS);
     expect(ts).toBeGreaterThanOrEqual(before);
   });

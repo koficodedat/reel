@@ -126,8 +126,9 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
       return;
     }
 
-    if (transport === 'sab' && sab !== null && header !== null) {
-      newWorker.postMessage({ type: 'init', sab, capacity });
+    if (transport === 'sab' && sab !== null && header !== null && slabHeader !== null && slabData !== null) {
+      const slabSab = slabData.buffer as SharedArrayBuffer;
+      newWorker.postMessage({ type: 'init', sab, slabSab, capacity });
     }
 
     heartbeatMonitor = createHeartbeatMonitor(header!, {
@@ -161,7 +162,7 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
       slabHeader = slabViews.slabHeader;
       slabData = slabViews.slabData;
 
-      worker.postMessage({ type: 'init', sab, capacity });
+      worker.postMessage({ type: 'init', sab, slabSab, capacity });
 
       heartbeatMonitor = createHeartbeatMonitor(header, {
         heartbeatIntervalMs,
