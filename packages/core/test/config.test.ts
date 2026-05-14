@@ -65,6 +65,23 @@ describe('config validation', () => {
     expect(err.code).toBe('invalid-config');
     expect(err.detail?.field).toBe('eventQueue.capacity');
   });
+
+  // Gap 5: maxRespawns config validation
+  it('throws invalid-config when worker.maxRespawns < 0', () => {
+    expect(() => resolveConfig({ worker: { maxRespawns: -1 } }))
+      .toThrow(RecorderError);
+    try {
+      resolveConfig({ worker: { maxRespawns: -1 } });
+    } catch (e) {
+      expect((e as RecorderError).code).toBe('invalid-config');
+      expect((e as RecorderError).detail?.field).toBe('worker.maxRespawns');
+    }
+  });
+
+  it('resolveConfig({}) sets worker.maxRespawns to 3', () => {
+    const cfg = resolveConfig({});
+    expect(cfg.worker.maxRespawns).toBe(3);
+  });
 });
 
 describe('resolveConfig — defaults and merging', () => {

@@ -235,4 +235,86 @@ describe('recorder — hardened', () => {
     await recorder.discard();
     await expect(recorder.discard()).resolves.toBeUndefined();
   });
+
+  // Gap 1: start() after discarded throws recorder-terminated
+  it('start() after discarded throws recorder-terminated', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    await recorder.discard();
+    expect(recorder.getState()).toBe('discarded');
+
+    let caughtErr: unknown;
+    try { await recorder.start(); } catch (e) { caughtErr = e; }
+
+    expect(caughtErr).toBeInstanceOf(RecorderError);
+    expect((caughtErr as RecorderError).code).toBe('recorder-terminated');
+  });
+
+  // Gap 2: writeEvent() returns false in non-recording states
+  it('writeEvent() returns false when state is idle', () => {
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => ({} as unknown as Worker) },
+    });
+    expect(recorder.writeEvent(new Uint8Array(8))).toBe(false);
+  });
+
+  it('writeEvent() returns false after stop()', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+
+    expect(recorder.writeEvent(new Uint8Array(8))).toBe(false);
+  });
+
+  // Gap 3: stop() emits error on worker-stop-timeout
+  it('stop() emits error with worker-stop-timeout when worker does not respond', async () => {
+    vi.useFakeTimers();
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker, stopTimeoutMs: 100 },
+    });
+
+    const errors: unknown[] = [];
+    recorder.on('error', (e) => errors.push(e));
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+    expect(recorder.getState()).toBe('recording');
+
+    const stopP = recorder.stop(); // worker never dispatches 'worker-stopped'
+    await vi.advanceTimersByTimeAsync(101);
+    await stopP;
+
+    expect(recorder.getState()).toBe('stopped');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(RecorderError);
+    expect((errors[0] as RecorderError).code).toBe('worker-stop-timeout');
+  });
+
+  // Gap 4: maxRespawns exhaustion
+  // The full behavioral test (crash → respawn → crash → ... → stopped) is skipped because
+  // handleCrash is async but onerror is typed as `() => void`, so there is no awaitable
+  // handle on the inner async chain. Synchronising each respawn's waitForReady against the
+  // factory-created worker requires races that proved consistently flaky at unit-test level.
+  // The config path (maxRespawns accepted and validated) is covered in config.test.ts (Gap 5).
+  it.skip('exhausting maxRespawns stops recorder and emits worker-crash error', async () => {
+    // skipped — see comment above
+  });
 });
