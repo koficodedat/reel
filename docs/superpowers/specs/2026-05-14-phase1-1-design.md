@@ -63,7 +63,7 @@ transitions, and slab allocation to be in place before any real events flow.
 | `src/worker/worker.ts` | `InitMessage` gains `sab2: SharedArrayBuffer`; create slab views; pass to `readLoop` |
 | `src/worker/read-loop.ts` | Gains `slabHeader` + `slabData` params; dereferences slab-backed slots before calling `processSlot` |
 | `src/worker/serializer.ts` | No signature change — `processSlot` stays `(buf: Uint8Array) => Promise<unknown>`; slab dereferencing is handled upstream in `readLoop` |
-| `src/transport/sab-constants.ts` | No changes — slab constants (`SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY`) already present from prototype |
+| `src/transport/sab-constants.ts` | Add `FLAG_IS_SLAB_PTR`, `FLAGS_OFFSET`, `PAYLOAD_MAX`; slab constants (`SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY`) already present — verify values |
 | `src/index.ts` | Export new public types |
 
 ---
@@ -307,9 +307,10 @@ export function resolveConfig(input: SessionRecorderConfigInput): SessionRecorde
 ```
 
 `deepMerge(target, source)` — private recursive helper defined in `resolve.ts` (not an external
-library). For each key in `source`: if both values are plain objects, recurse; otherwise `source`
-value wins. Arrays, RegExp, Worker, and functions are replaced wholesale, not merged. Does not
-mutate either argument.
+library). For each key in `source`: if the source value is `undefined`, skip it (preserve the
+target value — callers who pass `{ field: undefined }` get the default, not `undefined`); if both
+values are plain objects, recurse; otherwise source value wins. Arrays, RegExp, Worker, and
+functions are replaced wholesale, not merged. Does not mutate either argument.
 
 ### Validation (`src/config/validate.ts`)
 
@@ -398,6 +399,7 @@ export class RecorderError extends Error {
 **`stop()`**
 - If `stopping`: return the same in-flight promise (concurrent calls share one drain)
 - If `stopped`: return a new `Promise.resolve()` (stop already completed; no in-flight promise exists)
+- **State transitions to `stopping` immediately** (before any async work) so concurrent callers see the `stopping` state and return `stopPromise`
 - Sets `dispatcher.active = false`
 - Stops heartbeat monitor (`heartbeatMonitor?.stop()`) before drain — prevents `handleCrash` firing during the stop window
 - **SAB transport**: `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`; await `worker-stopped` message within `stopTimeoutMs`
@@ -411,6 +413,7 @@ export class RecorderError extends Error {
   - `idle`, `starting` — not yet recording
   - `stopping`, `stopped` — already on the stop path, not the discard path
 - If `discarding`: return same in-flight promise. If `discarded`: return fresh `Promise.resolve()` (terminal — no in-flight promise exists)
+- **State transitions to `discarding` immediately** (synchronously, before terminate) so any concurrent caller sees `discarding` and returns the in-flight promise
 - Stops heartbeat monitor (`heartbeatMonitor?.stop()`) before terminating
 - Sets `dispatcher.active = false`
 - `worker.terminate()` immediately (no drain)
@@ -436,6 +439,22 @@ export const SLAB_CAPACITY = 2 * 1024 * 1024;  // 2MB data region
 ```
 
 SAB 2 total size: `SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY` bytes.
+
+### New slot-format constants (`src/transport/sab-constants.ts` — add in Phase 1.1)
+
+```typescript
+// Byte offset within a slot where the flags byte lives (slot layout: [flags(1), reserved(7), payload...])
+export const FLAGS_OFFSET = 0;
+
+// Bit flag: payload field contains a slab pointer (offset u32 + size u32) rather than inline bytes
+export const FLAG_IS_SLAB_PTR = 0x01;
+
+// Maximum inline payload bytes per slot (slot body minus the 8-byte slot header)
+export const PAYLOAD_MAX = SLOT_SIZE - 8;
+```
+
+`PAYLOAD_MAX` is the threshold at which `writeSlot` spills to the slab instead of writing inline.
+Any `data.byteLength > PAYLOAD_MAX` triggers `allocSlab`.
 
 ### API (`src/transport/slab.ts`)
 
@@ -660,6 +679,7 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
 - Capacity check: `allocSlab` returns `null` when full
 - `freeSlab` advances `SLAB_READ_PTR` by correct amount
 - Space is reusable after `freeSlab` (write - read < capacity again)
+- Wrap-around guard: `allocSlab` returns `null` when `offset + size > SLAB_CAPACITY` even if total headroom is sufficient
 - `FLAG_IS_SLAB_PTR` round-trip: `writeSlot` with oversized payload → `readLoop` dereferences slab pointer and delivers plain payload bytes to `processSlot`
 
 **`test/recorder-hardened.test.ts`**
@@ -701,7 +721,7 @@ All 32 prototype Tier 1 and 6 Tier 2 tests pass. Exception: any prototype test t
 ## Section 7: Exit Criteria
 
 - `createRecorder({ mode: 'lightweight' })` resolves config with canvas disabled
-- `createRecorder({ mode: 'standard', worker: { heartbeatTimeoutMs: 500 } })` — user override wins (plain number, no ms() required)
+- `createRecorder({ mode: 'standard', worker: { heartbeatTimeoutMs: 3000 } })` — user override wins (plain number, no ms() required; 3000 satisfies the `≥ heartbeatIntervalMs * 2` rule with default interval of 1000ms)
 - All 6 validation violations throw `RecorderError('invalid-config')` with correct `field`
 - Every invalid state machine transition throws `RecorderError('invalid-transition')` with `from`/`to`
 - `start()` after `stopped` throws `RecorderError('recorder-terminated')`
