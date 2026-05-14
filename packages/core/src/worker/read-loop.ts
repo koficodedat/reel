@@ -4,8 +4,6 @@ import { writeHeartbeat } from './heartbeat.js';
 
 export type SlotProcessor = (buf: Uint8Array) => Promise<unknown>;
 
-const processingBuffer = new Uint8Array(SLOT_SIZE);
-
 export async function readLoop(
   header: Int32Array,
   slots: Uint8Array,
@@ -14,6 +12,7 @@ export async function readLoop(
   slabHeader: Int32Array,
   slabData: Uint8Array,
 ): Promise<void> {
+  const processingBuffer = new Uint8Array(SLOT_SIZE);
   writeHeartbeat(header);
 
   while (Atomics.load(header, STOP) === 0) {
@@ -32,7 +31,7 @@ export async function readLoop(
     writeHeartbeat(header);
   }
 
-  await drainRemainingSlots(header, slots, capacity, processSlot, slabHeader, slabData);
+  await drainRemainingSlots(header, slots, capacity, processSlot, slabHeader, slabData, processingBuffer);
 }
 
 async function dereferenceAndProcess(
@@ -62,6 +61,7 @@ async function drainRemainingSlots(
   processSlot: SlotProcessor,
   slabHeader: Int32Array,
   slabData: Uint8Array,
+  processingBuffer: Uint8Array,
 ): Promise<void> {
   while (true) {
     const head = Atomics.load(header, HEAD);
