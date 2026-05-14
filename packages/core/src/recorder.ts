@@ -1,63 +1,44 @@
 import { resolveTransport } from './transport/detect.js';
 import { createSABViews, writeSlot } from './transport/sab.js';
-import { createMCBuffer, MCBuffer } from './transport/mc.js';
-import { spawnWorker, WorkerStrategy, SpawnResult } from './lifecycle/spawner.js';
-import { initiateStop } from './lifecycle/stop-protocol.js';
-import {
-  createHeartbeatMonitor,
-  HeartbeatMonitor,
-  CrashReason,
-} from './lifecycle/crash-recovery.js';
-import { createDispatcher, removeDispatcher, Dispatcher } from './dispatcher.js';
-import { HEADER_BYTE_SIZE, SLOT_SIZE, SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY } from './transport/sab-constants.js';
 import { createSlabViews } from './transport/slab.js';
+import { createMCBuffer, type MCBuffer } from './transport/mc.js';
+import { spawnWorker, type WorkerStrategy, type SpawnResult } from './lifecycle/spawner.js';
+import { initiateStop } from './lifecycle/stop-protocol.js';
+import { createHeartbeatMonitor, type HeartbeatMonitor, type CrashReason } from './lifecycle/crash-recovery.js';
+import { createDispatcher, removeDispatcher, type Dispatcher } from './dispatcher.js';
+import {
+  HEADER_BYTE_SIZE, SLOT_SIZE,
+  SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
+} from './transport/sab-constants.js';
+import { RecorderError } from './errors.js';
+import { assertTransition, type RecorderState } from './state-machine.js';
+import { resolveConfig } from './config/resolve.js';
+import { isSSR, NoOpRecorder } from './no-op-recorder.js';
+import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
 
-export type RecorderState = 'idle' | 'starting' | 'recording' | 'stopping' | 'stopped';
+export type { RecorderState };
 
-export interface WorkerConfig {
-  strategy?: 'inline-blob' | 'external' | 'provided';
-  url?: string;
-  worker?: Worker;
-  factory?: () => Worker;
-  heartbeatIntervalMs?: number;
-  heartbeatTimeoutMs?: number;
-  readyTimeoutMs?: number;
-  stopTimeoutMs?: number;
-}
-
-export interface EventQueueConfig {
-  capacity?: number;
-}
-
-export interface RecorderConfig {
-  worker?: WorkerConfig;
-  eventQueue?: EventQueueConfig;
+export interface RecorderStats {
+  state: RecorderState;
+  totalEvents: number;
 }
 
 export interface Recorder {
   start(): Promise<void>;
   stop(): Promise<void>;
+  discard(): Promise<void>;
   getState(): RecorderState;
   writeEvent(data: Uint8Array): boolean;
+  addMetadata(key: string, value: unknown): this;
+  on(event: string, handler: (...args: unknown[]) => void): this;
+  off(event: string, handler: (...args: unknown[]) => void): this;
+  getStats(): RecorderStats;
 }
 
-const DEFAULTS = {
-  capacity: 8192,
-  heartbeatIntervalMs: 1000,
-  heartbeatTimeoutMs: 5000,
-  readyTimeoutMs: 10_000,
-  stopTimeoutMs: 5000,
-  mcBatchSizeBytes: 256_000,
-} as const;
+export function createRecorder(config: SessionRecorderConfigInput = {}): Recorder {
+  if (isSSR()) return new NoOpRecorder() as unknown as Recorder;
 
-export function createRecorder(config: RecorderConfig = {}): Recorder {
-  const wCfg = config.worker ?? {};
-  const capacity = config.eventQueue?.capacity ?? DEFAULTS.capacity;
-  const heartbeatIntervalMs = wCfg.heartbeatIntervalMs ?? DEFAULTS.heartbeatIntervalMs;
-  const heartbeatTimeoutMs = wCfg.heartbeatTimeoutMs ?? DEFAULTS.heartbeatTimeoutMs;
-  const readyTimeoutMs = wCfg.readyTimeoutMs ?? DEFAULTS.readyTimeoutMs;
-  const stopTimeoutMs = wCfg.stopTimeoutMs ?? DEFAULTS.stopTimeoutMs;
-
+  const cfg = resolveConfig(config);
   const transport = resolveTransport();
 
   let state: RecorderState = 'idle';
@@ -66,19 +47,29 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
   let header: Int32Array | null = null;
   let slots: Uint8Array | null = null;
   let sab: SharedArrayBuffer | null = null;
+  let sab2: SharedArrayBuffer | null = null;
   let slabHeader: Int32Array | null = null;
   let slabData: Uint8Array | null = null;
   let mcBuffer: MCBuffer | null = null;
   let heartbeatMonitor: HeartbeatMonitor | null = null;
+  let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
+  let discardPromise: Promise<void> | null = null;
+  let totalEvents = 0;
+
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+
+  function emit(event: string, ...args: unknown[]): void {
+    listeners.get(event)?.forEach(h => h(...args));
+  }
 
   function buildStrategy(): WorkerStrategy {
-    const s = wCfg.strategy ?? 'inline-blob';
-    if (s === 'external') return { strategy: 'external', url: wCfg.url! };
+    const s = cfg.worker.strategy;
+    if (s === 'external') return { strategy: 'external', url: cfg.worker.url! };
     if (s === 'provided') {
-      if (wCfg.factory) return { strategy: 'provided', factory: wCfg.factory };
-      if (wCfg.worker) return { strategy: 'provided', worker: wCfg.worker };
-      throw new Error('provided strategy requires worker or factory');
+      if (cfg.worker.factory) return { strategy: 'provided', factory: cfg.worker.factory };
+      if (cfg.worker.worker) return { strategy: 'provided', worker: cfg.worker.worker };
+      throw new RecorderError('invalid-config', { field: 'worker' });
     }
     return { strategy: 'inline-blob' };
   }
@@ -87,8 +78,9 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         worker.terminate();
-        reject(new Error('worker-init-timeout'));
-      }, readyTimeoutMs);
+        state = 'stopped';
+        reject(new RecorderError('worker-init-timeout', { recoverable: false }));
+      }, cfg.worker.readyTimeoutMs);
 
       const prev = worker.onmessage;
       worker.onmessage = (event: MessageEvent) => {
@@ -126,106 +118,172 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
       return;
     }
 
-    if (transport === 'sab' && sab !== null && header !== null && slabHeader !== null && slabData !== null) {
-      const slabSab = slabData.buffer as SharedArrayBuffer;
-      newWorker.postMessage({ type: 'init', sab, slabSab, capacity });
+    if (transport === 'sab' && sab !== null && sab2 !== null) {
+      newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity });
     }
 
     heartbeatMonitor = createHeartbeatMonitor(header!, {
-      heartbeatIntervalMs,
-      heartbeatTimeoutMs,
+      heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs,
+      heartbeatTimeoutMs: cfg.worker.heartbeatTimeoutMs,
       onCrash: (r) => handleCrash(r, newWorker),
     });
     heartbeatMonitor.start();
   }
 
-  async function start(): Promise<void> {
-    if (state !== 'idle') throw new Error(`cannot start in state: ${state}`);
+  function start(): Promise<void> {
+    if (state === 'stopped' || state === 'discarded') {
+      return Promise.reject(new RecorderError('recorder-terminated', { state }));
+    }
+    if (state === 'starting') return startPromise!;
+    assertTransition(state, 'starting');
     state = 'starting';
     dispatcher = createDispatcher();
 
-    const strategy = buildStrategy();
-    spawnResult = spawnWorker(strategy);
-    const worker = spawnResult.worker;
-    worker.onerror = () => handleCrash('worker-error', worker);
+    startPromise = (async () => {
+      const strategy = buildStrategy();
+      spawnResult = spawnWorker(strategy);
+      const worker = spawnResult.worker;
+      worker.onerror = () => handleCrash('worker-error', worker);
 
-    await waitForReady(worker);
+      try {
+        await waitForReady(worker);
+      } catch (err) {
+        dispatcher && removeDispatcher(dispatcher);
+        startPromise = null;
+        throw err;
+      }
 
-    if (transport === 'sab') {
-      sab = new SharedArrayBuffer(HEADER_BYTE_SIZE + capacity * SLOT_SIZE);
-      const views = createSABViews(sab, capacity);
-      header = views.header;
-      slots = views.slots;
+      if (transport === 'sab') {
+        sab  = new SharedArrayBuffer(HEADER_BYTE_SIZE + cfg.eventQueue.capacity * SLOT_SIZE);
+        sab2 = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
+        const views = createSABViews(sab, cfg.eventQueue.capacity);
+        header = views.header;
+        slots  = views.slots;
+        const slabViews = createSlabViews(sab2);
+        slabHeader = slabViews.slabHeader;
+        slabData   = slabViews.slabData;
 
-      const slabSab = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
-      const slabViews = createSlabViews(slabSab);
-      slabHeader = slabViews.slabHeader;
-      slabData = slabViews.slabData;
+        worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity });
 
-      worker.postMessage({ type: 'init', sab, slabSab, capacity });
+        heartbeatMonitor = createHeartbeatMonitor(header, {
+          heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs,
+          heartbeatTimeoutMs: cfg.worker.heartbeatTimeoutMs,
+          onCrash: (r) => handleCrash(r, worker),
+        });
+        heartbeatMonitor.start();
+      } else {
+        mcBuffer = createMCBuffer({
+          batchSizeBytes: cfg.mc.batchSizeBytes,
+          onFlush: (buf, byteLength, sendIdx) => {
+            worker.postMessage({ type: 'batch', buf, byteLength, sendIdx }, [buf]);
+          },
+          onOverflow: () => {},
+        });
+        worker.onmessage = (event: MessageEvent) => {
+          if (event.data?.type === 'buffer-returned' && mcBuffer) {
+            mcBuffer.returnBuffer(event.data.sendIdx as number, event.data.buf as ArrayBuffer);
+          }
+        };
+      }
 
-      heartbeatMonitor = createHeartbeatMonitor(header, {
-        heartbeatIntervalMs,
-        heartbeatTimeoutMs,
-        onCrash: (r) => handleCrash(r, worker),
-      });
-      heartbeatMonitor.start();
-    } else {
-      mcBuffer = createMCBuffer({
-        batchSizeBytes: DEFAULTS.mcBatchSizeBytes,
-        onFlush: (buf, byteLength, sendIdx) => {
-          worker.postMessage({ type: 'batch', buf, byteLength, sendIdx }, [buf]);
-        },
-        onOverflow: () => {},
-      });
+      assertTransition(state, 'recording');
+      state = 'recording';
+      startPromise = null;
+    })();
 
-      worker.onmessage = (event: MessageEvent) => {
-        if (event.data?.type === 'buffer-returned' && mcBuffer) {
-          mcBuffer.returnBuffer(event.data.sendIdx as number, event.data.buf as ArrayBuffer);
-        }
-      };
-    }
-
-    state = 'recording';
+    return startPromise;
   }
 
-  async function stop(): Promise<void> {
-    if (state === 'stopped') return;
-    if (state === 'stopping' && stopPromise) return stopPromise;
-    if (state !== 'recording') throw new Error(`cannot stop in state: ${state}`);
+  function stop(): Promise<void> {
+    if (state === 'starting') {
+      throw new RecorderError('invalid-transition', { from: 'starting', to: 'stopping' });
+    }
+    if (state === 'stopped') return Promise.resolve();
+    if (state === 'stopping') return stopPromise!;
+    assertTransition(state, 'stopping');
 
-    state = 'stopping';
     heartbeatMonitor?.stop();
     dispatcher && removeDispatcher(dispatcher);
+    state = 'stopping';
 
     stopPromise = (async () => {
       if (transport === 'sab' && header !== null && spawnResult) {
-        await initiateStop(header, spawnResult.worker, stopTimeoutMs);
+        const result = await initiateStop(header, spawnResult.worker, cfg.worker.stopTimeoutMs);
+        if (result.reason === 'timeout') {
+          emit('error', new RecorderError('worker-stop-timeout'));
+        }
       } else if (spawnResult) {
         spawnResult.worker.terminate();
       }
       state = 'stopped';
+      emit('stop');
+      stopPromise = null;
     })();
 
     return stopPromise;
   }
 
-  function getState(): RecorderState {
-    return state;
+  function discard(): Promise<void> {
+    if (state === 'discarded') return Promise.resolve();
+    if (state === 'discarding') return discardPromise!;
+    if (state !== 'recording') {
+      throw new RecorderError('invalid-transition', { from: state, to: 'discarding' });
+    }
+
+    heartbeatMonitor?.stop();
+    dispatcher && removeDispatcher(dispatcher);
+    state = 'discarding';
+
+    discardPromise = (async () => {
+      spawnResult?.worker.terminate();
+      state = 'discarded';
+      emit('discarded');
+      discardPromise = null;
+    })();
+
+    return discardPromise;
+  }
+
+  function getState(): RecorderState { return state; }
+
+  function addMetadata(_key: string, _value: unknown): Recorder {
+    if (state !== 'idle' && state !== 'recording') {
+      throw new RecorderError('invalid-state', { state, method: 'addMetadata' });
+    }
+    return recorder;
   }
 
   function writeEvent(data: Uint8Array): boolean {
     if (state !== 'recording' || !(dispatcher?.active)) return false;
-
     if (transport === 'sab' && header !== null && slots !== null && slabHeader !== null && slabData !== null) {
-      return writeSlot(header, slots, data, capacity, slabHeader, slabData, 'drop-newest');
+      const ok = writeSlot(header, slots, data, cfg.eventQueue.capacity, slabHeader, slabData, cfg.eventQueue.onOverflow);
+      if (ok) totalEvents++;
+      return ok;
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
       mcBuffer.writeEvent(data);
+      totalEvents++;
       return true;
     }
     return false;
   }
 
-  return { start, stop, getState, writeEvent };
+  function getStats(): RecorderStats { return { state, totalEvents }; }
+
+  function on(event: string, handler: (...args: unknown[]) => void): Recorder {
+    if (!listeners.has(event)) listeners.set(event, []);
+    listeners.get(event)!.push(handler);
+    return recorder;
+  }
+
+  function off(event: string, handler: (...args: unknown[]) => void): Recorder {
+    const handlers = listeners.get(event);
+    if (!handlers) return recorder;
+    const idx = handlers.indexOf(handler);
+    if (idx !== -1) handlers.splice(idx, 1);
+    return recorder;
+  }
+
+  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, on, off, getStats };
+  return recorder;
 }

@@ -2,6 +2,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createRecorder } from '../src/recorder.js';
 import { RecorderError } from '../src/errors.js';
 
+// Force non-SSR environment so createRecorder returns a real recorder (not NoOpRecorder).
+vi.mock('../src/no-op-recorder.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../src/no-op-recorder.js')>();
+  return { ...mod, isSSR: () => false };
+});
+
 // Mock Worker that tracks calls and lets tests control message dispatch.
 function makeReadyWorker() {
   const w = {
@@ -38,6 +44,9 @@ describe('recorder — hardened', () => {
     });
 
     const startP = recorder.start();
+    // Suppress unhandled-rejection warning — the timer fires synchronously
+    // during advanceTimersByTimeAsync and rejects before we can await below.
+    startP.catch(() => {});
     await vi.advanceTimersByTimeAsync(101);
 
     let err: unknown;
@@ -97,6 +106,8 @@ describe('recorder — hardened', () => {
     });
 
     const startP = recorder.start(); // state = 'starting'
+    // Suppress unhandled-rejection warning before timer fires in cleanup below.
+    startP.catch(() => {});
 
     let caughtErr: unknown;
     try { recorder.stop(); } catch (e) { caughtErr = e; }

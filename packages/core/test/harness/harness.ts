@@ -1,11 +1,11 @@
 import { createRecorder } from '../../src/index.js';
 import { encodeEvent } from '../../src/index.js';
-import type { RecorderConfig } from '../../src/index.js';
+import type { SessionRecorderConfigInput } from '../../src/index.js';
 
 declare global {
   interface Window {
     __testHooks: {
-      createAndStart(config?: RecorderConfig): Promise<void>;
+      createAndStart(config?: SessionRecorderConfigInput): Promise<void>;
       stop(): Promise<void>;
       writeTestEvent(eventType: number): boolean;
       getState(): string;
@@ -20,7 +20,7 @@ window.__recorder = null;
 window.__currentWorker = null;
 
 window.__testHooks = {
-  async createAndStart(config: RecorderConfig = {}) {
+  async createAndStart(config: SessionRecorderConfigInput = {}) {
     window.__recorder = createRecorder(config);
     await window.__recorder.start();
   },
