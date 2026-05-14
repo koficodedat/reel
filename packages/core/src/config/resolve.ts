@@ -5,14 +5,9 @@ import { validateConfig } from './validate.js';
 type PlainObject = Record<string, unknown>;
 
 function isPlainObject(value: unknown): value is PlainObject {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    !(value instanceof RegExp) &&
-    !(typeof Function !== 'undefined' && value instanceof Function) &&
-    !(typeof Worker !== 'undefined' && value instanceof Worker)
-  );
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
 }
 
 function deepMerge<T extends PlainObject>(target: T, source: DeepPartial<T>): T {
@@ -36,7 +31,7 @@ export function resolveConfig(input: SessionRecorderConfigInput): SessionRecorde
   const merged = deepMerge(
     deepMerge(BASE_DEFAULTS, preset as DeepPartial<SessionRecorderConfig>),
     input as DeepPartial<SessionRecorderConfig>,
-  );
+  ) as SessionRecorderConfig;
   validateConfig(merged);
   return merged;
 }

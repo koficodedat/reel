@@ -25,7 +25,7 @@ export function validateConfig(config: SessionRecorderConfig): void {
     });
   }
 
-  if (config.storage.type === 'remote' && !config.storage.remote?.endpoint) {
+  if ((config.storage.type === 'remote' || config.storage.type === 'both') && !config.storage.remote?.endpoint) {
     throw new RecorderError('invalid-config', {
       field: 'storage.remote.endpoint',
       reason: 'required when storage.type is remote',

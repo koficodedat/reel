@@ -42,6 +42,14 @@ describe('config validation', () => {
     expect(err.detail?.field).toBe('storage.remote.endpoint');
   });
 
+  it('throws invalid-config when type=both has no remote endpoint', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ storage: { type: 'both' } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('storage.remote.endpoint');
+  });
+
   it('throws invalid-config when slotSizeBytes < 32', () => {
     const err = getConfigError(() =>
       resolveConfig({ eventQueue: { slotSizeBytes: 31 } }),
