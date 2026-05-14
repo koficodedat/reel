@@ -3,7 +3,10 @@ import {
   HEADER_INT32_COUNT, HEADER_BYTE_SIZE, SLOT_SIZE,
   EVENT_TYPE_OFFSET, FLAGS_OFFSET, PAYLOAD_LEN_OFFSET,
   EVENT_ID_OFFSET, PAYLOAD_OFFSET, PAYLOAD_MAX,
+  FLAG_IS_SLAB_PTR,
 } from './sab-constants.js';
+import { allocSlab } from './slab.js';
+import type { SessionRecorderConfig } from '../config/types.js';
 
 export interface SABViews {
   header: Int32Array;
@@ -24,35 +27,62 @@ export function createSABViews(sab: SharedArrayBuffer, capacity: number): SABVie
   };
 }
 
-// Returns false if the ring buffer is full (caller should apply overflow policy).
 export function writeSlot(
   header: Int32Array,
   slots: Uint8Array,
   data: Uint8Array,
   capacity: number,
+  slabHeader: Int32Array,
+  slabData: Uint8Array,
+  onOverflow: SessionRecorderConfig['eventQueue']['onOverflow'],
 ): boolean {
   const tail = Atomics.load(header, TAIL);
   const nextTail = (tail + 1) % capacity;
   if (nextTail === Atomics.load(header, HEAD)) return false;
 
-  // Monotonic event ID assigned at write time; Atomics.add returns old value.
-  const eventId = Atomics.add(header, LAST_EVENT_ID, 1);
-
-  const offset = tail * SLOT_SIZE;
-  slots[offset + EVENT_TYPE_OFFSET] = data[EVENT_TYPE_OFFSET] ?? 0;
-  slots[offset + FLAGS_OFFSET] = data[FLAGS_OFFSET] ?? 0;
-  slots[offset + PAYLOAD_LEN_OFFSET] = data[PAYLOAD_LEN_OFFSET] ?? 0;
-  slots[offset + PAYLOAD_LEN_OFFSET + 1] = data[PAYLOAD_LEN_OFFSET + 1] ?? 0;
-
-  // event_id: u32 little-endian at bytes 4–7 of slot
-  const dv = new DataView(slots.buffer, slots.byteOffset + offset + EVENT_ID_OFFSET, 4);
-  dv.setUint32(0, eventId >>> 0, true);
-
-  // Copy payload bytes
   const payloadLen = (data[PAYLOAD_LEN_OFFSET] ?? 0) | ((data[PAYLOAD_LEN_OFFSET + 1] ?? 0) << 8);
-  const copyLen = Math.min(payloadLen, PAYLOAD_MAX);
-  if (copyLen > 0) {
-    slots.set(data.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + copyLen), offset + PAYLOAD_OFFSET);
+  const offset = tail * SLOT_SIZE;
+
+  if (payloadLen > PAYLOAD_MAX) {
+    // Oversized payload — spill to slab.
+    // Phase 1.1: all onOverflow policies act as drop-newest (slab full → drop).
+    const slabOffset = allocSlab(slabHeader, payloadLen);
+    if (slabOffset === null) return false; // slab full, drop event
+
+    // Copy payload bytes into slab.
+    slabData.set(data.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLen), slabOffset);
+
+    // Write slab-backed slot into ring buffer.
+    const eventId = Atomics.add(header, LAST_EVENT_ID, 1);
+    slots[offset + EVENT_TYPE_OFFSET] = data[EVENT_TYPE_OFFSET] ?? 0;
+    slots[offset + FLAGS_OFFSET] = (data[FLAGS_OFFSET] ?? 0) | FLAG_IS_SLAB_PTR;
+
+    // payload_len field stores 8 (pointer occupies 8 bytes: 4 offset + 4 size)
+    slots[offset + PAYLOAD_LEN_OFFSET]     = 8 & 0xff;
+    slots[offset + PAYLOAD_LEN_OFFSET + 1] = 0;
+
+    const dvId = new DataView(slots.buffer, slots.byteOffset + offset + EVENT_ID_OFFSET, 4);
+    dvId.setUint32(0, eventId >>> 0, true);
+
+    // Pointer payload: slabOffset (u32 LE) + payloadLen (u32 LE)
+    const dvPtr = new DataView(slots.buffer, slots.byteOffset + offset + PAYLOAD_OFFSET, 8);
+    dvPtr.setUint32(0, slabOffset >>> 0, true);
+    dvPtr.setUint32(4, payloadLen >>> 0, true);
+  } else {
+    // Inline path — identical to prototype.
+    const eventId = Atomics.add(header, LAST_EVENT_ID, 1);
+    slots[offset + EVENT_TYPE_OFFSET] = data[EVENT_TYPE_OFFSET] ?? 0;
+    slots[offset + FLAGS_OFFSET] = data[FLAGS_OFFSET] ?? 0;
+    slots[offset + PAYLOAD_LEN_OFFSET]     = data[PAYLOAD_LEN_OFFSET] ?? 0;
+    slots[offset + PAYLOAD_LEN_OFFSET + 1] = data[PAYLOAD_LEN_OFFSET + 1] ?? 0;
+
+    const dv = new DataView(slots.buffer, slots.byteOffset + offset + EVENT_ID_OFFSET, 4);
+    dv.setUint32(0, eventId >>> 0, true);
+
+    const copyLen = Math.min(payloadLen, PAYLOAD_MAX);
+    if (copyLen > 0) {
+      slots.set(data.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + copyLen), offset + PAYLOAD_OFFSET);
+    }
   }
 
   Atomics.store(header, TAIL, nextTail);
@@ -71,7 +101,6 @@ export function readSlotHeader(slots: Uint8Array, slotIndex: number): SlotHeader
   };
 }
 
-// Copies the payload bytes of a slot into `out`. `out` must be at least payloadLen bytes.
 export function copySlotPayload(
   slots: Uint8Array,
   slotIndex: number,

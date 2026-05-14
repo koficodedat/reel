@@ -13,8 +13,10 @@ import {
   HEADER_INT32_COUNT, HEADER_BYTE_SIZE, SLOT_SIZE,
   EVENT_TYPE_OFFSET, FLAGS_OFFSET, PAYLOAD_LEN_OFFSET,
   EVENT_ID_OFFSET, PAYLOAD_OFFSET,
+  SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
 } from '../src/transport/sab-constants.js';
 import { createSABViews, writeSlot, readSlotHeader } from '../src/transport/sab.js';
+import { createSlabViews } from '../src/transport/slab.js';
 
 describe('SAB ring buffer', () => {
   const CAPACITY = 8;
@@ -24,11 +26,17 @@ describe('SAB ring buffer', () => {
     return createSABViews(sab, CAPACITY);
   }
 
+  function makeSlab() {
+    const sab2 = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
+    return createSlabViews(sab2);
+  }
+
   it('writeSlot returns true and advances TAIL', () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
     const data = new Uint8Array(SLOT_SIZE);
     data[EVENT_TYPE_OFFSET] = 1;
-    const ok = writeSlot(header, slots, data, CAPACITY);
+    const ok = writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
     expect(ok).toBe(true);
     expect(Atomics.load(header, TAIL)).toBe(1);
     expect(Atomics.load(header, HEAD)).toBe(0);
@@ -36,19 +44,21 @@ describe('SAB ring buffer', () => {
 
   it('writeSlot assigns monotonic event IDs via Atomics.add', () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
     const data = new Uint8Array(SLOT_SIZE);
-    writeSlot(header, slots, data, CAPACITY);
-    writeSlot(header, slots, data, CAPACITY);
-    writeSlot(header, slots, data, CAPACITY);
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
     // Atomics.add returns old value: slots get eventId 0, 1, 2; LAST_EVENT_ID is now 3
     expect(Atomics.load(header, LAST_EVENT_ID)).toBe(3);
   });
 
   it('writeSlot encodes event_id in slot bytes 4–7 (u32 little-endian)', () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
     const data = new Uint8Array(SLOT_SIZE);
-    writeSlot(header, slots, data, CAPACITY); // eventId = 0
-    writeSlot(header, slots, data, CAPACITY); // eventId = 1
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest'); // eventId = 0
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest'); // eventId = 1
 
     // Second slot starts at byte offset SLOT_SIZE
     const dv = new DataView(slots.buffer, slots.byteOffset + SLOT_SIZE + EVENT_ID_OFFSET, 4);
@@ -57,28 +67,30 @@ describe('SAB ring buffer', () => {
 
   it('writeSlot returns false when ring buffer is full (capacity - 1 items)', () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
     const data = new Uint8Array(SLOT_SIZE);
     for (let i = 0; i < CAPACITY - 1; i++) {
-      expect(writeSlot(header, slots, data, CAPACITY)).toBe(true);
+      expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(true);
     }
-    expect(writeSlot(header, slots, data, CAPACITY)).toBe(false);
+    expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(false);
   });
 
   it('ring buffer wraps tail correctly after HEAD advances', () => {
     const { header, slots } = makeSAB();
+    const { slabHeader, slabData } = makeSlab();
     const data = new Uint8Array(SLOT_SIZE);
-    for (let i = 0; i < 4; i++) writeSlot(header, slots, data, CAPACITY);
+    for (let i = 0; i < 4; i++) writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
     Atomics.store(header, HEAD, 4); // simulate reader draining 4 slots
     for (let i = 0; i < 4; i++) {
-      expect(writeSlot(header, slots, data, CAPACITY)).toBe(true);
+      expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(true);
     }
     // After HEAD=4 and writing 4 more, tail=0. Now:
     // slot 0: nextTail=(0+1)%8=1 ≠ 4 → ok
-    expect(writeSlot(header, slots, data, CAPACITY)).toBe(true);  // tail=1
-    expect(writeSlot(header, slots, data, CAPACITY)).toBe(true);  // tail=2
-    expect(writeSlot(header, slots, data, CAPACITY)).toBe(true);  // tail=3
+    expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(true);  // tail=1
+    expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(true);  // tail=2
+    expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(true);  // tail=3
     // Now nextTail=4 === HEAD=4 → full
-    expect(writeSlot(header, slots, data, CAPACITY)).toBe(false);
+    expect(writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest')).toBe(false);
   });
 });
 
@@ -87,6 +99,8 @@ describe('readSlotHeader', () => {
     const CAPACITY = 4;
     const sab = new SharedArrayBuffer(HEADER_BYTE_SIZE + CAPACITY * SLOT_SIZE);
     const { header, slots } = createSABViews(sab, CAPACITY);
+    const sab2 = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
+    const { slabHeader, slabData } = createSlabViews(sab2);
 
     const data = new Uint8Array(SLOT_SIZE);
     data[EVENT_TYPE_OFFSET] = 42;
@@ -94,7 +108,7 @@ describe('readSlotHeader', () => {
     data[PAYLOAD_LEN_OFFSET] = 100;
     data[PAYLOAD_LEN_OFFSET + 1] = 0;
 
-    writeSlot(header, slots, data, CAPACITY);
+    writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
 
     const result = readSlotHeader(slots, 0);
     expect(result.eventType).toBe(42);

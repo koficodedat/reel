@@ -7,6 +7,11 @@ import {
   SLAB_WRITE_PTR, SLAB_READ_PTR,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
 } from '../src/transport/sab-constants.js';
+import { createSABViews, writeSlot } from '../src/transport/sab.js';
+import {
+  HEADER_BYTE_SIZE, SLOT_SIZE,
+  FLAG_IS_SLAB_PTR, FLAGS_OFFSET, PAYLOAD_OFFSET,
+} from '../src/transport/sab-constants.js';
 
 function makeSlab() {
   const sab = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
@@ -68,5 +73,38 @@ describe('freeSlab', () => {
     // write - read = 0, so SLAB_CAPACITY more bytes available
     const offset = allocSlab(slabHeader, 100);
     expect(offset).not.toBeNull();
+  });
+});
+
+describe('writeSlot slab overflow round-trip', () => {
+  const CAPACITY = 8;
+
+  function makeRing() {
+    const sab = new SharedArrayBuffer(HEADER_BYTE_SIZE + CAPACITY * SLOT_SIZE);
+    return createSABViews(sab, CAPACITY);
+  }
+
+  it('oversized payload sets FLAG_IS_SLAB_PTR and stores pointer in slot', () => {
+    const { header, slots } = makeRing();
+    const { slabHeader, slabData } = makeSlab();
+
+    // encodeEvent-like: payload_len set to 249 (> PAYLOAD_MAX=248)
+    // data buffer must be PAYLOAD_OFFSET + 249 bytes to hold the full oversized payload
+    const data = new Uint8Array(PAYLOAD_OFFSET + 249);
+    data[0] = 7; // event type
+    data[2] = 249 & 0xff; // payload_len LE low byte
+    data[3] = 0;          // payload_len LE high byte
+    // fill payload area with known bytes
+    for (let i = 0; i < 249; i++) data[PAYLOAD_OFFSET + i] = i & 0xff;
+
+    const ok = writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
+    expect(ok).toBe(true);
+
+    // Slot must have FLAG_IS_SLAB_PTR set
+    expect((slots[FLAGS_OFFSET] ?? 0) & FLAG_IS_SLAB_PTR).toBe(FLAG_IS_SLAB_PTR);
+
+    // Slab must contain the payload bytes
+    expect(slabData[0]).toBe(0); // first payload byte
+    expect(slabData[248]).toBe(248 & 0xff); // last byte
   });
 });

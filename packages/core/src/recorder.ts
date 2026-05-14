@@ -9,7 +9,8 @@ import {
   CrashReason,
 } from './lifecycle/crash-recovery.js';
 import { createDispatcher, removeDispatcher, Dispatcher } from './dispatcher.js';
-import { HEADER_BYTE_SIZE, SLOT_SIZE } from './transport/sab-constants.js';
+import { HEADER_BYTE_SIZE, SLOT_SIZE, SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY } from './transport/sab-constants.js';
+import { createSlabViews } from './transport/slab.js';
 
 export type RecorderState = 'idle' | 'starting' | 'recording' | 'stopping' | 'stopped';
 
@@ -65,6 +66,8 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
   let header: Int32Array | null = null;
   let slots: Uint8Array | null = null;
   let sab: SharedArrayBuffer | null = null;
+  let slabHeader: Int32Array | null = null;
+  let slabData: Uint8Array | null = null;
   let mcBuffer: MCBuffer | null = null;
   let heartbeatMonitor: HeartbeatMonitor | null = null;
   let stopPromise: Promise<void> | null = null;
@@ -153,6 +156,11 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
       header = views.header;
       slots = views.slots;
 
+      const slabSab = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
+      const slabViews = createSlabViews(slabSab);
+      slabHeader = slabViews.slabHeader;
+      slabData = slabViews.slabData;
+
       worker.postMessage({ type: 'init', sab, capacity });
 
       heartbeatMonitor = createHeartbeatMonitor(header, {
@@ -208,8 +216,8 @@ export function createRecorder(config: RecorderConfig = {}): Recorder {
   function writeEvent(data: Uint8Array): boolean {
     if (state !== 'recording' || !(dispatcher?.active)) return false;
 
-    if (transport === 'sab' && header !== null && slots !== null) {
-      return writeSlot(header, slots, data, capacity);
+    if (transport === 'sab' && header !== null && slots !== null && slabHeader !== null && slabData !== null) {
+      return writeSlot(header, slots, data, capacity, slabHeader, slabData, 'drop-newest');
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
       mcBuffer.writeEvent(data);
