@@ -1,6 +1,10 @@
 export { createRecorder } from './recorder.js';
 export type { Recorder, RecorderState, RecorderStats } from './recorder.js';
-export type { SessionRecorderConfigInput } from './config/types.js';
+export { RecorderError } from './errors.js';
+export type { RecorderErrorCode } from './errors.js';
+export type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
+export { ts, at, ms } from './types/timestamps.js';
+export type { Ts, At, Ms } from './types/timestamps.js';
+export { encodeEvent } from './worker/serializer.js';
 export { resolveTransport } from './transport/detect.js';
 export type { Transport } from './transport/detect.js';
-export { encodeEvent } from './worker/serializer.js';
