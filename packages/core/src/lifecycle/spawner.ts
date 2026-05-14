@@ -21,8 +21,10 @@ function getInlineBlobUrl(): string {
     self.onmessage = function(e) {
       if (!e.data || e.data.type !== 'init') return;
       var header = new Int32Array(e.data.sab, 0, 16);
-      var STOP = 2, TAIL = 1;
+      var STOP = 2, TAIL = 1, HEARTBEAT_TS = 3;
+      Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
       function poll() {
+        Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
         if (Atomics.load(header, STOP) === 1) {
           postMessage({ type: 'worker-stopped' });
           return;
