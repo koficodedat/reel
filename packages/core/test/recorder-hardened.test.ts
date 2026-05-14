@@ -309,12 +309,27 @@ describe('recorder — hardened', () => {
   });
 
   // Gap 4: maxRespawns exhaustion
-  // The full behavioral test (crash → respawn → crash → ... → stopped) is skipped because
-  // handleCrash is async but onerror is typed as `() => void`, so there is no awaitable
-  // handle on the inner async chain. Synchronising each respawn's waitForReady against the
-  // factory-created worker requires races that proved consistently flaky at unit-test level.
-  // The config path (maxRespawns accepted and validated) is covered in config.test.ts (Gap 5).
-  it.skip('exhausting maxRespawns stops recorder and emits worker-crash error', async () => {
-    // skipped — see comment above
+  it('maxRespawns: 0 stops recorder on first crash and emits worker-crash error', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker, maxRespawns: 0 },
+    });
+
+    const errors: unknown[] = [];
+    recorder.on('error', (e) => errors.push(e));
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+    expect(recorder.getState()).toBe('recording');
+
+    // maxRespawns: 0 means the exhaustion branch fires before any await in handleCrash.
+    // State changes are synchronous — no need to await.
+    w.onerror?.({} as ErrorEvent);
+
+    expect(recorder.getState()).toBe('stopped');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(RecorderError);
+    expect((errors[0] as RecorderError).code).toBe('worker-crash');
   });
 });
