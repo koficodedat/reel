@@ -58,7 +58,7 @@ transitions, and slab allocation to be in place before any real events flow.
 
 | File | Changes |
 |------|---------|
-| `src/recorder.ts` | Wire `resolveConfig`, `assertTransition`, ready timeout, full stop sequence, `discard()` |
+| `src/recorder.ts` | Call `resolveConfig(input)` at the top of `createRecorder()` (before any lazy setup — config errors throw synchronously at construction time, not at `start()`); wire `assertTransition`, ready timeout, full stop sequence, `discard()` |
 | `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
 | `src/worker/worker.ts` | `InitMessage` gains `sab2: SharedArrayBuffer`; create slab views; pass to `readLoop` |
 | `src/worker/read-loop.ts` | Gains `slabHeader` + `slabData` params; dereferences slab-backed slots before calling `processSlot` |
@@ -324,6 +324,11 @@ All 6 violations from DESIGN.md §3. Each throws `RecorderError('invalid-config'
 | `eventQueue.slotSizeBytes < 32` | `eventQueue.slotSizeBytes` | Must hold 8-byte header + payload |
 | `eventQueue.capacity` not a power of 2 | `eventQueue.capacity` | Required for bitmask modulo |
 
+**Note on `slotSizeBytes` for Phase 1.1:** `eventQueue.slotSizeBytes` is validated but not wired into
+the SAB machinery in this phase — `writeSlot`, `readLoop`, and `createSABViews` continue to use the
+compile-time `SLOT_SIZE` constant (256). The validation rule prevents obviously invalid values.
+Phase 1.2 will wire the config field into all SAB dimensions when dynamic slot sizing is needed.
+
 ---
 
 ## Section 2: State Machine
@@ -382,8 +387,9 @@ export class RecorderError extends Error {
 - State must be `idle`; throws `RecorderError('recorder-terminated')` if `stopped` or `discarded`.
   Implementation checks terminal states BEFORE calling `assertTransition` to produce the
   specific `recorder-terminated` code rather than the generic `invalid-transition`.
-- Concurrent calls while `starting`: return same in-flight promise (check `this.state === 'starting'`
-  before calling `assertTransition`, not after)
+- Concurrent calls while `starting`: return same in-flight promise. Requires a `let startPromise:
+  Promise<void> | null = null` closure variable (parallel to `stopPromise`) — set when
+  `state === 'starting'`, cleared when start resolves or rejects.
 - Spawns Worker, starts `readyTimeoutMs` timer
 - On ready timeout: `worker.terminate()`, transition `starting → stopped`, reject with
   `RecorderError('worker-init-timeout', { recoverable: false })`
@@ -393,15 +399,19 @@ export class RecorderError extends Error {
 - If `stopping`: return the same in-flight promise (concurrent calls share one drain)
 - If `stopped`: return a new `Promise.resolve()` (stop already completed; no in-flight promise exists)
 - Sets `dispatcher.active = false`
+- Stops heartbeat monitor (`heartbeatMonitor?.stop()`) before drain — prevents `handleCrash` firing during the stop window
 - **SAB transport**: `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`; await `worker-stopped` message within `stopTimeoutMs`
-  - On timeout: `worker.terminate()`, emit `RecorderError('worker-stop-timeout')`, transition `stopping → stopped`
+  - On timeout: `worker.terminate()`, unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve (stop always resolves — timeout fires an error event via `on('error', ...)` but does not reject the promise)
   - On clean stop: unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
 - **MC transport**: no SAB header — `worker.terminate()` immediately, unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
 - Transition path: `recording → stopping → stopped`
 
 **`discard()`**
-- From `idle` or `starting`: throws `RecorderError('invalid-transition')` — only valid from `recording`
+- Only valid from `recording`; all other states throw `RecorderError('invalid-transition', { from, to })`:
+  - `idle`, `starting` — not yet recording
+  - `stopping`, `stopped` — already on the stop path, not the discard path
 - If `discarding`: return same in-flight promise. If `discarded`: return fresh `Promise.resolve()` (terminal — no in-flight promise exists)
+- Stops heartbeat monitor (`heartbeatMonitor?.stop()`) before terminating
 - Sets `dispatcher.active = false`
 - `worker.terminate()` immediately (no drain)
 - Unregisters dispatcher from `globalDispatchers`
@@ -442,16 +452,20 @@ export function createSlabViews(sab: SharedArrayBuffer): SlabViews {
   };
 }
 
-// Main thread — returns byte offset into slabData, or null if full.
+// Main thread — returns byte offset into slabData, or null if full or wrap-around.
 export function allocSlab(slabHeader: Int32Array, size: number): number | null {
   while (true) {
     const writePtr = Atomics.load(slabHeader, SLAB_WRITE_PTR);
     const readPtr  = Atomics.load(slabHeader, SLAB_READ_PTR);
     if (writePtr - readPtr + size > SLAB_CAPACITY) return null;
+    const offset = writePtr % SLAB_CAPACITY;
+    // Guard: reject allocs that would cross the end of the circular buffer.
+    // The tail bytes are wasted until writePtr laps around. Safe over rejection.
+    if (offset + size > SLAB_CAPACITY) return null;
     if (
       Atomics.compareExchange(slabHeader, SLAB_WRITE_PTR, writePtr, writePtr + size) === writePtr
     ) {
-      return writePtr % SLAB_CAPACITY;
+      return offset;
     }
   }
 }
