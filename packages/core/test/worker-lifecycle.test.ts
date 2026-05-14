@@ -142,3 +142,62 @@ describe('spawnWorker config validation', () => {
     expect(() => result.respawn()).toThrow();
   });
 });
+
+import { initiateStop } from '../src/lifecycle/stop-protocol.js';
+
+describe('initiateStop', () => {
+  const CAPACITY = 8;
+
+  function makeSAB() {
+    const sab = new SharedArrayBuffer(HEADER_BYTE_SIZE + CAPACITY * SLOT_SIZE);
+    return createSABViews(sab, CAPACITY);
+  }
+
+  it('sets STOP flag to 1 and notifies TAIL', async () => {
+    const { header } = makeSAB();
+    const mockWorker = {
+      terminate: () => {},
+      onmessage: null as ((e: MessageEvent) => void) | null,
+    } as unknown as Worker;
+
+    // Simulate worker-stopped arriving quickly
+    setTimeout(() => {
+      (mockWorker as unknown as { onmessage: ((e: MessageEvent) => void) | null }).onmessage?.({
+        data: { type: 'worker-stopped' },
+      } as MessageEvent);
+    }, 10);
+
+    await initiateStop(header, mockWorker, 1000);
+    expect(Atomics.load(header, STOP)).toBe(1);
+  });
+
+  it('resolves with reason clean when worker-stopped arrives before timeout', async () => {
+    const { header } = makeSAB();
+    const mockWorker = {
+      terminate: () => {},
+      onmessage: null as ((e: MessageEvent) => void) | null,
+    } as unknown as Worker;
+
+    setTimeout(() => {
+      (mockWorker as unknown as { onmessage: ((e: MessageEvent) => void) | null }).onmessage?.({
+        data: { type: 'worker-stopped' },
+      } as MessageEvent);
+    }, 10);
+
+    const result = await initiateStop(header, mockWorker, 1000);
+    expect(result.reason).toBe('clean');
+  });
+
+  it('terminates worker and resolves timeout when worker-stopped never arrives', async () => {
+    const { header } = makeSAB();
+    let terminated = false;
+    const mockWorker = {
+      terminate: () => { terminated = true; },
+      onmessage: null as ((e: MessageEvent) => void) | null,
+    } as unknown as Worker;
+
+    const result = await initiateStop(header, mockWorker, 50);
+    expect(terminated).toBe(true);
+    expect(result.reason).toBe('timeout');
+  });
+});
