@@ -103,3 +103,96 @@ describe('readSlotHeader', () => {
     expect(result.eventId).toBe(0); // first Atomics.add returns 0
   });
 });
+
+import { createMCBuffer } from '../src/transport/mc.js';
+
+describe('MC double-buffer', () => {
+  it('writeEvent accumulates bytes without flush below threshold', () => {
+    const flushed: Array<{ byteLength: number; sendIdx: number }> = [];
+    const mc = createMCBuffer({
+      batchSizeBytes: 1000,
+      onFlush: (buf, byteLength, sendIdx) => flushed.push({ byteLength, sendIdx }),
+      onOverflow: () => {},
+    });
+    mc.writeEvent(new Uint8Array([1, 2, 3, 4]));
+    mc.writeEvent(new Uint8Array([5, 6, 7, 8]));
+    expect(flushed.length).toBe(0);
+  });
+
+  it('flushTick sends buffer and switches active index', () => {
+    const flushed: Array<{ byteLength: number; sendIdx: number }> = [];
+    const mc = createMCBuffer({
+      batchSizeBytes: 1000,
+      onFlush: (buf, byteLength, sendIdx) => flushed.push({ byteLength, sendIdx }),
+      onOverflow: () => {},
+    });
+    mc.writeEvent(new Uint8Array([10, 20]));
+    mc.flushTick();
+    expect(flushed.length).toBe(1);
+    expect(flushed[0]!.byteLength).toBe(2);
+    expect(flushed[0]!.sendIdx).toBe(0);
+  });
+
+  it('flushTick is no-op when nothing written', () => {
+    const flushed: Array<unknown> = [];
+    const mc = createMCBuffer({
+      batchSizeBytes: 1000,
+      onFlush: () => flushed.push(true),
+      onOverflow: () => {},
+    });
+    mc.flushTick();
+    expect(flushed.length).toBe(0);
+  });
+
+  it('threshold flush triggers when write would exceed 75% of batch size', () => {
+    const flushed: Array<unknown> = [];
+    const mc = createMCBuffer({
+      batchSizeBytes: 100,
+      onFlush: () => flushed.push(true),
+      onOverflow: () => {},
+    });
+    // 75% of 100 = 75; writing 80 bytes triggers flush before writing
+    mc.writeEvent(new Uint8Array(80));
+    expect(flushed.length).toBe(1);
+  });
+
+  it('bytesToSend is captured before buffer pointer reset', () => {
+    // Guards against the V3 bug: bytesToSend must reflect data before activeIdx switches
+    const captured: number[] = [];
+    const mc = createMCBuffer({
+      batchSizeBytes: 1000,
+      onFlush: (buf, byteLength) => captured.push(byteLength),
+      onOverflow: () => {},
+    });
+    mc.writeEvent(new Uint8Array(42));
+    mc.flushTick();
+    expect(captured[0]).toBe(42);
+  });
+
+  it('returnBuffer re-marks buffer as available for next flush', () => {
+    let overflowCalled = false;
+    const mc = createMCBuffer({
+      batchSizeBytes: 10,
+      onFlush: (buf, byteLength, sendIdx) => {
+        mc.returnBuffer(sendIdx, buf);
+      },
+      onOverflow: () => { overflowCalled = true; },
+    });
+    mc.writeEvent(new Uint8Array(8)); // triggers threshold flush; buf 0 in-flight then returned
+    mc.writeEvent(new Uint8Array(8)); // triggers threshold flush; buf 1 used
+    expect(overflowCalled).toBe(false);
+  });
+
+  it('calls onOverflow when both buffers are in-flight', () => {
+    let overflowCalled = false;
+    const mc = createMCBuffer({
+      batchSizeBytes: 10,
+      onFlush: () => { /* do not return buffer — simulate in-flight */ },
+      onOverflow: () => { overflowCalled = true; },
+    });
+    mc.writeEvent(new Uint8Array(8)); // flush buf 0 (stays in-flight)
+    mc.writeEvent(new Uint8Array(8)); // flush buf 1 (stays in-flight)
+    mc.flushTick();                    // nothing to switch to — overflow
+    expect(overflowCalled).toBe(true);
+  });
+});
