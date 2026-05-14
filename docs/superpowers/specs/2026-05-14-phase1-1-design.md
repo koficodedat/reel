@@ -46,7 +46,7 @@ transitions, and slab allocation to be in place before any real events flow.
 |------|----------------|
 | `src/config/types.ts` | `SessionRecorderConfig`, `SessionRecorderConfigInput`, `DeepPartial<T>` |
 | `src/config/defaults.ts` | `BASE_DEFAULTS` constant + `MODE_PRESETS` override tables |
-| `src/config/resolve.ts` | `resolveConfig(partial)` — merge presets → merge user → validate |
+| `src/config/resolve.ts` | `resolveConfig(input)` — merge base defaults → merge mode preset → merge user input → validate |
 | `src/config/validate.ts` | 6 validation rules; each throws `RecorderError('invalid-config')` |
 | `src/state-machine.ts` | `VALID_TRANSITIONS` table + `assertTransition()` guard |
 | `src/errors.ts` | `RecorderError` class with typed `code` + optional `detail` |
@@ -60,7 +60,9 @@ transitions, and slab allocation to be in place before any real events flow.
 |------|---------|
 | `src/recorder.ts` | Wire `resolveConfig`, `assertTransition`, ready timeout, full stop sequence, `discard()` |
 | `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
-| `src/worker/serializer.ts` | `processSlot` — check `FLAG_IS_SLAB_PTR`, read from slab region if set |
+| `src/worker/worker.ts` | `InitMessage` gains `sab2: SharedArrayBuffer`; create slab views; pass to `readLoop` |
+| `src/worker/read-loop.ts` | Gains `slabHeader` + `slabData` params; dereferences slab-backed slots before calling `processSlot` |
+| `src/worker/serializer.ts` | No signature change — `processSlot` stays `(buf: Uint8Array) => Promise<unknown>`; slab dereferencing is handled upstream in `readLoop` |
 | `src/transport/sab-constants.ts` | No changes — slab constants (`SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY`) already present from prototype |
 | `src/index.ts` | Export new public types |
 
@@ -70,12 +72,14 @@ transitions, and slab allocation to be in place before any real events flow.
 
 ### Types (`src/config/types.ts`)
 
-Two config types: `SessionRecorderConfigInput` is the public-facing type callers pass to
-`createRecorder()` — all duration fields are plain `number` so users can write
-`{ worker: { heartbeatTimeoutMs: 5000 } }` without importing `ms()`. `SessionRecorderConfig` is
-the fully-resolved internal type used after `resolveConfig()` runs; it also uses `number` for
-durations. Branded types (`Ts`, `At`, `Ms`) are used on **event and result timestamps only** —
-not on config values — to avoid friction in the user-facing API.
+Two config types: `SessionRecorderConfigInput` is the public-facing type callers pass directly to
+`createRecorder(config: SessionRecorderConfigInput)` — every field is optional and all duration
+fields are plain `number`, so users can write `{ worker: { heartbeatTimeoutMs: 5000 } }` without
+importing `ms()`. No `DeepPartial<>` wrapper is needed because the input type is already fully
+optional by design. `SessionRecorderConfig` is the fully-resolved internal type returned by
+`resolveConfig()`; internal code works exclusively with it. Branded types (`Ts`, `At`, `Ms`) are
+used on **event and result timestamps only** — not on config values — to avoid friction in the
+user-facing API.
 
 ```typescript
 // Arrays replaced wholesale. RegExp, Worker, and functions not recursed into.
@@ -386,13 +390,14 @@ export class RecorderError extends Error {
 - On `ready` message: send `init`, start heartbeat monitor, transition `starting → recording`
 
 **`stop()`**
-- If `stopping` or `stopped`: return same in-flight promise (idempotent)
+- If `stopping`: return the same in-flight promise (concurrent calls share one drain)
+- If `stopped`: return a new `Promise.resolve()` (stop already completed; no in-flight promise exists)
 - Sets `dispatcher.active = false`
 - `Atomics.store(header, STOP, 1)` + `Atomics.notify(header, TAIL, 1)`
 - Awaits `worker-stopped` message with `stopTimeoutMs` timeout
-- On timeout: `RecorderError('worker-stop-timeout')`, `worker.terminate()`
-- On clean stop: unregister dispatcher, emit `on('stop')`, resolve with `{ id, durationMs, totalBytes }`
-- Transition `recording → stopping → stopped`
+- On timeout: `worker.terminate()`, transition `stopping → stopped`, emit `RecorderError('worker-stop-timeout')`
+- On clean stop: unregister dispatcher, emit `on('stop')`, transition `stopping → stopped`, resolve
+- Transition path: `recording → stopping → stopped`
 
 **`discard()`**
 - From `idle` or `starting`: throws `RecorderError('invalid-transition')` — only valid from `recording`
@@ -477,9 +482,16 @@ interface InitMessage {
 }
 ```
 
-`worker.ts` creates slab views from `sab2` and passes them into the read loop and serializer so
-`freeSlab` has access to `slabHeader`. Add `sab2` to the structured-clone transfer list in
-`worker.postMessage({ ..., sab2 }, [sab, sab2])` — SABs are transferred by reference, not copy.
+`recorder.ts` sends `sab2` in the message body — no transfer list. `SharedArrayBuffer` is not
+`Transferable`; it is shared automatically by the structured-clone algorithm. Adding SABs to the
+transfer list throws a `DataCloneError` in modern browsers:
+
+```typescript
+worker.postMessage({ type: 'init', sab, sab2, capacity }); // no transfer list
+```
+
+`worker.ts` creates slab views from `sab2` and passes `slabHeader` + `slabData` to `readLoop`
+so `readLoop` can dereference slab-backed slots before calling `processSlot`.
 
 ### Integration with `writeSlot` and `processSlot`
 
@@ -504,9 +516,26 @@ offset as u32 at bytes 8–11, size as u32 at bytes 12–15 (little-endian) — 
 `FLAG_IS_SLAB_PTR` in the flags byte. Using two separate u32 fields handles the full 2MB offset
 range (max ~2,097,151 — requires 21 bits, exceeds what a 16-bit field can hold).
 
-`processSlot` in `serializer.ts`: check `FLAG_IS_SLAB_PTR`. If set, read offset (bytes 8–11,
-u32 LE) and size (bytes 12–15, u32 LE) via `DataView`, read from
-`slabData.subarray(offset, offset + size)`, call `freeSlab(slabHeader, size)` after processing.
+`readLoop` in `read-loop.ts` gains two new parameters and handles slab dereferencing before
+calling `processSlot`:
+
+```typescript
+export async function readLoop(
+  header: Int32Array,
+  slots: Uint8Array,
+  capacity: number,
+  processSlot: SlotProcessor,
+  slabHeader: Int32Array,   // new
+  slabData: Uint8Array,     // new
+): Promise<void>
+```
+
+After copying a slot into `processingBuffer`, `readLoop` checks `FLAG_IS_SLAB_PTR`
+(byte at `FLAGS_OFFSET`). If set: read offset (bytes 8–11, u32 LE) and size (bytes 12–15, u32 LE)
+via `DataView`, copy `slabData.subarray(offset, offset + size)` into a local buffer, call
+`freeSlab(slabHeader, size)`, then pass the payload bytes to `processSlot`. If not set, pass
+`processingBuffer` directly as before. `processSlot` always receives plain payload bytes — it
+never sees slab pointers and its signature `(buf: Uint8Array) => Promise<unknown>` is unchanged.
 
 ---
 
@@ -528,13 +557,43 @@ export const at = (n: number): At => n as At;
 export const ms = (n: number): Ms => n as Ms;
 ```
 
-All timestamp fields in `SessionRecorderConfig` and recorder public types use these branded types.
-Internal code always constructs via `ts(performance.now())`, `at(Date.now())`, `ms(value)` — raw
-number assignment to a branded field is a compile-time error.
+Config fields use plain `number` (see Section 1). Branded types apply to **event and result
+timestamps** in recorder output types — e.g. `startAt: At` (session wall-clock start),
+`startTs: Ts` (performance.now() at start), `durationMs: Ms` (stop result). Internal code
+constructs via `ts(performance.now())`, `at(Date.now())`, `ms(value)` — raw number assignment
+to a branded field is a compile-time error. Callers never import `ts`/`at`/`ms`.
 
 ---
 
 ## Section 5: SSR-Safe NoOpRecorder
+
+### Expanded `Recorder` Interface (`src/recorder.ts`)
+
+Phase 1.1 expands the prototype's minimal `Recorder` interface. The updated interface in
+`recorder.ts` must be:
+
+```typescript
+export interface Recorder {
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  discard(): Promise<void>;
+  getState(): RecorderState;
+  writeEvent(data: Uint8Array): boolean;
+  addMetadata(key: string, value: unknown): this;
+  on(event: string, handler: (...args: unknown[]) => void): this;
+  off(event: string, handler: (...args: unknown[]) => void): this;
+  getStats(): RecorderStats;
+}
+
+// Stub for Phase 1.1 — fleshed out in Phase 1.3 when storage is real
+export interface RecorderStats {
+  state: RecorderState;
+  totalEvents: number;
+}
+```
+
+`start()` and `stop()` remain `Promise<void>` in Phase 1.1. Session `id` and `totalBytes` require
+storage (Phase 1.3) before they can be returned meaningfully. Return types will be updated then.
 
 ### Detection (`src/no-op-recorder.ts`)
 
@@ -549,13 +608,13 @@ no SAB, no DOM access.
 
 ### NoOpRecorder
 
-Implements the full `Recorder` interface — return types must match `src/recorder.ts` exactly.
-All methods resolve without throwing:
+Implements the full `Recorder` interface above. All methods resolve or return without throwing:
 
-- `start()` → resolves with `{ id: 'noop', startAt: at(0) }`
-- `stop()` → resolves with `{ id: 'noop', durationMs: ms(0), totalBytes: 0 }`
-- `discard()` → resolves
-- `getStats()` → returns zeroed stats object
+- `start()` → resolves (`void`)
+- `stop()` → resolves (`void`)
+- `discard()` → resolves (`void`)
+- `getState()` → returns `'idle'`
+- `getStats()` → returns `{ state: 'idle', totalEvents: 0 }`
 - `on()`, `off()` → no-op, return `this`
 - `addMetadata()` → no-op, returns `this`
 - `writeEvent()` → returns `false`
