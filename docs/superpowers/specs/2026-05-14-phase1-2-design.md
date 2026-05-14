@@ -64,7 +64,9 @@ The recording layer is fully testable in isolation without the SAB/Worker pipeli
 | `src/dispatcher.ts` | Add `record(event: RecordingEvent): void` stub to `Dispatcher` interface and `createDispatcher` factory (`globalDispatchers` is already exported) |
 | `src/recorder.ts` | Call `installRecording` / `uninstallRecording` at correct points in start/stop/discard |
 | `src/config/types.ts` | No changes needed — all required fields already exist from Phase 1.1 |
-| `vite.config.ts` | No global config change needed — recording tests use per-file `@vitest-environment jsdom` pragma |
+| `vite.config.ts` | No changes — existing node/forks config retained for transport and worker tests |
+| `vitest.recording.config.ts` | **New file** — separate Vitest config with `environment: 'jsdom'` for recording tests (per-file pragma unsupported in Vitest 1.6 with `pool: 'forks'`) |
+| `package.json` | Add `"test:recording"` and `"test:unit"` scripts |
 
 **New test files:**
 
@@ -249,6 +251,10 @@ class SheetRegistry {
 2. `wrappedSheets.add(sheet)`; `sheetId = sheetRegistry.register(sheet)`
 3. Patch `insertRule`, `deleteRule`, `replaceSync` — call original, then fan-out `CSSInsertEvent` / `CSSDeleteEvent` / `CSSReplaceEvent`
 
+Note: TypeScript's bundled DOM types do not always include `replaceSync` on `CSSStyleSheet`. Use
+`(sheet as any).replaceSync` or add a local `declare global { interface CSSStyleSheet { replaceSync(text: string): void } }`
+block per DESIGN.md guidance.
+
 Note on uninstall: sheet-level patches (`insertRule`, `deleteRule`, `replaceSync`) on individual
 `CSSStyleSheet` instances are **not reversed** on `uninstallRecording()`. Reversing them would
 break other references to the same sheet objects. Instead they remain in place but become silent
@@ -326,10 +332,15 @@ function handleScroll(e: Event): void {
   const now = performance.now();
   if (now - lastScrollTs < 16) return;
   lastScrollTs = now;
-  const target = e.target as Element;
+  // When the page itself scrolls, e.target is the document — use window.scrollX/Y.
+  // For scrollable elements, e.target is the element — use scrollLeft/scrollTop.
+  const isPageScroll = e.target === document;
+  const targetNode = isPageScroll ? document.documentElement : (e.target as Element);
+  const x = isPageScroll ? window.scrollX : targetNode.scrollLeft;
+  const y = isPageScroll ? window.scrollY : targetNode.scrollTop;
   for (const d of globalDispatchers) {
-    if (d.active) d.record({ type: 'scroll', targetNodeId: nodeRegistry.getId(target),
-                              x: target.scrollLeft, y: target.scrollTop, ts: now });
+    if (d.active) d.record({ type: 'scroll', targetNodeId: nodeRegistry.getId(targetNode),
+                              x, y, ts: now });
   }
 }
 ```
@@ -343,6 +354,14 @@ can advance time to trigger or suppress throttled events.
 
 `popstate` is a normal DOM event (plain `window.addEventListener` in the event table above),
 not a monkey-patch. `uninstall()` removes it via `removeEventListener` like any other listener.
+
+**Chaining order**: `EventCapturer.install()` saves the current `history.pushState` /
+`history.replaceState` at installation time and wraps them. Third-party code (analytics, SPA
+routers) that also patches these methods **must be installed before `installRecording()`** for
+correct chaining. The recorder wraps whatever is present at install time — if a framework patches
+after the recorder, the recorder's saved reference will point to the original native method,
+bypassing the framework for recorder-originated calls. This limitation is inherited from all
+monkey-patch–based history interception; document it in integration guides.
 
 **URL redaction** (`redactUrl(url, config.privacy.redactUrlParams)`):
 ```typescript
@@ -371,8 +390,9 @@ export function uninstallRecording(): void
 ```
 
 Both functions are idempotent and safe to call in any order. `installRecording` has a built-in
-SSR guard: `if (typeof document === 'undefined') return;` — so calling it from a non-browser
-context (e.g., test code in Node.js) is a no-op.
+SSR guard — so calling it from a non-browser context (e.g., test code in Node.js) is a no-op.
+The guard also covers documents that exist but have no `documentElement` yet (e.g., right after
+`document.open()`), which would crash `DOMObserver.install()` if allowed through.
 
 **Module-level state inside `src/recording/index.ts`:**
 ```typescript
@@ -385,7 +405,7 @@ let eventCapturer: EventCapturer | null = null;
 `installRecording` logic:
 ```typescript
 export function installRecording(config: SessionRecorderConfig): void {
-  if (typeof document === 'undefined') return; // SSR guard
+  if (typeof document === 'undefined' || !document.documentElement) return; // SSR guard
   refCount++;
   if (refCount > 1) return; // patches already installed by a prior recorder
 
@@ -432,8 +452,13 @@ respawn and only becomes `false` on terminal failure (`maxRespawns` exhausted), 
 
 `globalDispatchers` is already exported. No change needed there.
 
-Add `record` to the `Dispatcher` interface and to `createDispatcher`:
+Add `record` to the `Dispatcher` interface and to `createDispatcher`. Use a **type-only import**
+for `RecordingEvent` to avoid a circular dependency (`recording/events.ts` → `dispatcher.ts` →
+`recording/events.ts`):
+
 ```typescript
+import type { RecordingEvent } from './recording/events.js';
+
 export interface Dispatcher {
   active: boolean;
   record(event: RecordingEvent): void;
@@ -533,20 +558,33 @@ No new validation rules needed — all fields are boolean flags or string arrays
 
 ### Environment Split
 
-`vite.config.ts` stays unchanged (global `environment: 'node'`). The project uses Vitest 1.6,
-which does not support `environmentMatchGlobs`. Instead, each recording test file declares its
-own environment via a docblock pragma:
+The project uses Vitest 1.6 with `pool: 'forks'` configured globally in `vite.config.ts`.
+Per-file `@vitest-environment` docblock pragmas do **not** work with `pool: 'forks'` in Vitest
+1.x (that support was added in Vitest 2.0). Running them under a mismatched pool silently produces
+`TypeError: document is not defined` errors at runtime.
 
+Instead, recording tests run under a **separate Vitest config**:
+
+**`vitest.recording.config.ts`** (new file at package root):
 ```typescript
-// @vitest-environment jsdom
-
-import { describe, it, expect } from 'vitest';
-// ...
+import { defineConfig } from 'vitest/config';
+export default defineConfig({
+  test: {
+    environment: 'jsdom',
+    include: ['test/recording/**/*.test.ts'],
+  },
+});
 ```
 
-This pragma must be the **first line** of each file under `test/recording/`. It is supported in
-Vitest 1.x with `pool: 'forks'` (already configured). Existing transport and worker tests remain
-on the node environment with no changes.
+Add to `package.json` `scripts`:
+```json
+"test:recording": "vitest run --config vitest.recording.config.ts",
+"test:unit":      "vitest run"
+```
+
+`vite.config.ts` is **not modified**. Transport and worker tests continue running under the node
+environment via `npm test` / `vitest run`. Recording tests run via `npm run test:recording`.
+Both suites must pass before Phase 1.2 is complete.
 
 ### Mock Dispatcher
 
@@ -570,10 +608,16 @@ beforeEach(() => {
   installRecording(defaultConfig);
 });
 afterEach(() => {
-  uninstallRecording();
-  globalDispatchers.delete(dispatcher);
+  uninstallRecording();              // 1. decrement refCount; disconnect observers at 0
+  globalDispatchers.delete(dispatcher); // 2. remove AFTER uninstall so active-check gate works during disconnect
 });
 ```
+
+Cleanup order matters: `uninstallRecording` synchronously disconnects the `MutationObserver` and
+removes event listeners, potentially triggering pending microtasks. The dispatcher must still be
+in `globalDispatchers` during that window (so `d.active` is the only gate), then removed
+afterwards. Reversing the order would produce a dangling-Set entry problem on the next test's
+install cycle.
 
 Because `installRecording` is reference-counted, the `beforeEach/afterEach` pair above produces
 exactly one install and one uninstall per test — no leaks, no leftover patches.
@@ -598,8 +642,12 @@ exactly one install and one uninstall per test — no leaks, no leftover patches
 - Attribute change passes through `sanitizeAttribute`; `on*` attributes produce no event (null return = drop)
 - `characterData` change in `<script>` or `<style>` → not emitted
 - `characterData` change in regular text node → `char-data` emitted
-- `<style>` element added → `onSheetAdded` callback fires after microtask (use `await Promise.resolve()`)
-- `<link rel="stylesheet">` added with `sheet === null` → `load` listener registered; fires on load event; `wrapCSSStyleSheet` called
+- `<style>` element added → `onSheetAdded` callback fires after **two** microtasks: first the
+  MutationObserver callback runs and calls `queueMicrotask(handleSheetAdded)`, then `handleSheetAdded`
+  runs. Tests must `await Promise.resolve()` twice (or call a `flushMicrotasks()` helper) before
+  asserting the sheet was wrapped.
+- `<link rel="stylesheet">` added with `sheet === null` → `load` listener registered; fire a
+  synthetic `load` event on the `<link>` element after the two microtasks; `wrapCSSStyleSheet` called
 
 **CSSObserver (`test/recording/css-observer.test.ts`):**
 - Pre-existing sheets in `document.adoptedStyleSheets` at install time → wrapped immediately (`wrapExistingAdoptedSheets`)
@@ -644,7 +692,7 @@ exactly one install and one uninstall per test — no leaks, no leftover patches
 |-----------|----------|
 | Invalid `blockSelector` CSS | Per-selector try/catch in `element.matches()`; bad selector skipped, warn logged |
 | Cross-origin stylesheet | try/catch in `wrapDocumentStyleSheets`; sheet skipped, warn log emitted |
-| SSR / Node.js context | `createRecorder` returns `NoOpRecorder` before `installRecording` is ever called; `installRecording` also guards with `typeof document === 'undefined'` so direct calls are safe |
+| SSR / Node.js context | `createRecorder` returns `NoOpRecorder` before `installRecording` is ever called; `installRecording` also guards with `typeof document === 'undefined' \|\| !document.documentElement` so direct calls are safe |
 | Dispatcher inactive during crash recovery | `if (d.active)` check suppresses all event fan-out naturally |
 | `uninstallRecording` called before `installRecording` | No-op; idempotent |
 
