@@ -7,7 +7,7 @@ import {
   SLAB_WRITE_PTR, SLAB_READ_PTR,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
 } from '../src/transport/sab-constants.js';
-import { createSABViews, writeSlot } from '../src/transport/sab.js';
+import { createSABViews, writeSlot, readSlotHeader } from '../src/transport/sab.js';
 import {
   HEADER_BYTE_SIZE, SLOT_SIZE,
   FLAG_IS_SLAB_PTR, FLAGS_OFFSET, PAYLOAD_OFFSET,
@@ -106,5 +106,13 @@ describe('writeSlot slab overflow round-trip', () => {
     // Slab must contain the payload bytes
     expect(slabData[0]).toBe(0); // first payload byte
     expect(slabData[248]).toBe(248 & 0xff); // last byte
+
+    // Verify pointer payload in slot: slabOffset (u32 LE) at PAYLOAD_OFFSET, payloadLen (u32 LE) at PAYLOAD_OFFSET+4
+    const dvSlot = new DataView(slots.buffer, slots.byteOffset + PAYLOAD_OFFSET, 8);
+    expect(dvSlot.getUint32(0, true)).toBe(0);   // slabOffset = 0 (first alloc)
+    expect(dvSlot.getUint32(4, true)).toBe(249); // payloadLen stored in pointer
+
+    // Verify payload_len field in the slot header = 8
+    expect(readSlotHeader(slots, 0).payloadLen).toBe(8);
   });
 });

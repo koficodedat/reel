@@ -46,6 +46,7 @@ export function writeSlot(
   if (payloadLen > PAYLOAD_MAX) {
     // Oversized payload — spill to slab.
     // Phase 1.1: all onOverflow policies act as drop-newest (slab full → drop).
+    if (data.byteLength < PAYLOAD_OFFSET + payloadLen) return false;
     const slabOffset = allocSlab(slabHeader, payloadLen);
     if (slabOffset === null) return false; // slab full, drop event
 
