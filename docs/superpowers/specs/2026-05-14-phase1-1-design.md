@@ -58,12 +58,12 @@ transitions, and slab allocation to be in place before any real events flow.
 
 | File | Changes |
 |------|---------|
-| `src/recorder.ts` | Call `resolveConfig(input)` at the top of `createRecorder()` (before any lazy setup — config errors throw synchronously at construction time, not at `start()`); wire `assertTransition`, ready timeout, full stop sequence, `discard()` |
+| `src/recorder.ts` | Signature changes to `createRecorder(config: SessionRecorderConfigInput = {})`. Call `isSSR()` first — return `NoOpRecorder` immediately if true. Then call `resolveConfig(input)` — config errors throw synchronously at construction time, before any Worker or SAB is created. Wire `assertTransition`, `startPromise`, ready timeout, full stop sequence, `discard()`, `totalEvents` counter (incremented each time `writeEvent` returns `true`, read by `getStats()`) |
 | `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
 | `src/worker/worker.ts` | `InitMessage` gains `sab2: SharedArrayBuffer`; create slab views; pass to `readLoop` |
 | `src/worker/read-loop.ts` | Gains `slabHeader` + `slabData` params; dereferences slab-backed slots before calling `processSlot` |
 | `src/worker/serializer.ts` | No signature change — `processSlot` stays `(buf: Uint8Array) => Promise<unknown>`; slab dereferencing is handled upstream in `readLoop` |
-| `src/transport/sab-constants.ts` | Add `FLAG_IS_SLAB_PTR`, `FLAGS_OFFSET`, `PAYLOAD_MAX`; slab constants (`SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY`) already present — verify values |
+| `src/transport/sab-constants.ts` | No changes — all slot-format constants (`FLAGS_OFFSET`, `PAYLOAD_MAX`, `FLAG_IS_SLAB_PTR`, `FLAG_RETARGETED`) and slab constants already present from prototype; verify values |
 | `src/index.ts` | Export new public types |
 
 ---
@@ -397,6 +397,7 @@ export class RecorderError extends Error {
 - On `ready` message: send `init`, start heartbeat monitor, transition `starting → recording`
 
 **`stop()`**
+- If `starting`: throws `RecorderError('invalid-transition', { from: 'starting', to: 'stopping' })` — callers must `await start()` before calling `stop()`
 - If `stopping`: return the same in-flight promise (concurrent calls share one drain)
 - If `stopped`: return a new `Promise.resolve()` (stop already completed; no in-flight promise exists)
 - **State transitions to `stopping` immediately** (before any async work) so concurrent callers see the `stopping` state and return `stopPromise`
@@ -440,21 +441,27 @@ export const SLAB_CAPACITY = 2 * 1024 * 1024;  // 2MB data region
 
 SAB 2 total size: `SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY` bytes.
 
-### New slot-format constants (`src/transport/sab-constants.ts` — add in Phase 1.1)
+### Slot format reference (`src/transport/sab-constants.ts` — no changes needed)
+
+All slot-format constants already exist in the prototype — no additions required:
 
 ```typescript
-// Byte offset within a slot where the flags byte lives (slot layout: [flags(1), reserved(7), payload...])
-export const FLAGS_OFFSET = 0;
+export const EVENT_TYPE_OFFSET = 0;   // u8  — event type
+export const FLAGS_OFFSET      = 1;   // u8  — flag bits
+export const PAYLOAD_LEN_OFFSET = 2;  // u16 LE — payload byte count
+export const EVENT_ID_OFFSET   = 4;   // u32 LE — monotonic event ID (filled by writeSlot)
+export const PAYLOAD_OFFSET    = 8;   // start of 248-byte payload area
+export const PAYLOAD_MAX       = 248; // SLOT_SIZE - PAYLOAD_OFFSET
 
-// Bit flag: payload field contains a slab pointer (offset u32 + size u32) rather than inline bytes
-export const FLAG_IS_SLAB_PTR = 0x01;
-
-// Maximum inline payload bytes per slot (slot body minus the 8-byte slot header)
-export const PAYLOAD_MAX = SLOT_SIZE - 8;
+export const FLAG_IS_SLAB_PTR = 0x01; // payload is a slab pointer, not inline bytes
+export const FLAG_RETARGETED  = 0x02; // (existing; not used by Phase 1.1)
 ```
 
-`PAYLOAD_MAX` is the threshold at which `writeSlot` spills to the slab instead of writing inline.
-Any `data.byteLength > PAYLOAD_MAX` triggers `allocSlab`.
+Full 256-byte slot layout: `[event_type(1), flags(1), payload_len(2), event_id(4), payload(248)]`.
+
+`PAYLOAD_MAX = 248` is the threshold at which `writeSlot` spills to the slab. The condition
+is checked against the **decoded payload length** read from `data[PAYLOAD_LEN_OFFSET]`, not
+`data.byteLength` — `data` is always `SLOT_SIZE = 256` bytes (pre-formatted by `encodeEvent`).
 
 ### API (`src/transport/slab.ts`)
 
@@ -542,12 +549,25 @@ export function writeSlot(
 ): boolean
 ```
 
-If `data.byteLength > PAYLOAD_MAX`, call `allocSlab(slabHeader, data.byteLength)`. On `null`,
-apply `onOverflow` policy and return `false`. On success, copy `data` into
-`slabData.set(data, offset)`, encode the pointer into the slot payload using a `DataView` —
-offset as u32 at bytes 8–11, size as u32 at bytes 12–15 (little-endian) — and set
-`FLAG_IS_SLAB_PTR` in the flags byte. Using two separate u32 fields handles the full 2MB offset
-range (max ~2,097,151 — requires 21 bits, exceeds what a 16-bit field can hold).
+The `data` argument is a pre-formatted `SLOT_SIZE`-byte buffer produced by `encodeEvent` —
+it already contains `event_type`, `flags`, `payload_len` (u16 LE at bytes 2-3), `event_id`
+(zeroed; filled by `writeSlot` via `Atomics.add`), and payload bytes starting at byte 8.
+
+Overflow check: read `payloadLen = data[PAYLOAD_LEN_OFFSET] | (data[PAYLOAD_LEN_OFFSET + 1] << 8)`.
+If `payloadLen > PAYLOAD_MAX` (248), the payload doesn't fit inline — spill to slab:
+
+1. Call `allocSlab(slabHeader, payloadLen)`. On `null`, apply `onOverflow` policy, return `false`.
+2. Copy payload bytes: `slabData.set(data.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLen), slabOffset)`.
+3. Write the slab-backed slot into the ring buffer:
+   - `slots[slotOffset + EVENT_TYPE_OFFSET]` = `data[EVENT_TYPE_OFFSET]` (unchanged)
+   - `slots[slotOffset + FLAGS_OFFSET]` = `data[FLAGS_OFFSET] | FLAG_IS_SLAB_PTR`
+   - `PAYLOAD_LEN_OFFSET` u16: set to 8 (the pointer occupies 8 bytes of payload area)
+   - `EVENT_ID_OFFSET` u32: assigned by `Atomics.add(header, LAST_EVENT_ID, 1)`
+   - Payload bytes 0–3 (slot bytes 8–11): `slabOffset` as u32 LE via `DataView`
+   - Payload bytes 4–7 (slot bytes 12–15): `payloadLen` as u32 LE via `DataView`
+
+Using two separate u32 fields handles the full 2MB offset range (max ~2,097,151 — requires
+21 bits, exceeds what a 16-bit field can hold).
 
 `readLoop` in `read-loop.ts` gains two new parameters and handles slab dereferencing before
 calling `processSlot`:
@@ -667,6 +687,7 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
 - `resolveConfig({ mode: 'lightweight' })` disables canvas
 - User override wins over preset: `resolveConfig({ mode: 'standard', canvas: { enabled: false } })` → canvas disabled
 - Deep merge preserves unspecified nested fields
+- `deepMerge` skips `undefined` source values: `resolveConfig({ worker: { heartbeatTimeoutMs: undefined } })` returns config with default `heartbeatTimeoutMs` (not `undefined`)
 - All 6 validation rules throw `RecorderError('invalid-config')` with correct `field` in `detail`
 
 **`test/state-machine.test.ts`**
@@ -685,6 +706,9 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
 **`test/recorder-hardened.test.ts`**
 - Ready timeout: Worker that never posts `ready` → `start()` rejects with `worker-init-timeout` within `readyTimeoutMs`; `worker.terminate()` called
 - `stop()` idempotency: concurrent calls return same promise
+- `start()` idempotency: concurrent calls while `starting` return same promise
+- `stop()` during `starting` throws `invalid-transition`
+- `discard()` from `stopping` throws `invalid-transition`
 - `discard()` in `recording`: Worker terminated immediately; dispatcher unregistered; `on('discarded')` fires
 - `addMetadata()` throws `invalid-state` after `stop()`
 - `start()` after `stopped` throws `recorder-terminated`
