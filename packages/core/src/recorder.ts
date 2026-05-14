@@ -55,6 +55,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
   let discardPromise: Promise<void> | null = null;
+  let isRespawning = false;
   let totalEvents = 0;
 
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -97,12 +98,16 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   async function handleCrash(reason: CrashReason, crashedWorker: Worker): Promise<void> {
     if (state !== 'recording') return;
+    if (isRespawning) return;
+    isRespawning = true;
+
     heartbeatMonitor?.stop();
     crashedWorker.terminate();
 
     if (!spawnResult?.canRespawn) {
       state = 'stopped';
       dispatcher && removeDispatcher(dispatcher);
+      isRespawning = false;
       return;
     }
 
@@ -115,6 +120,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     } catch {
       state = 'stopped';
       dispatcher && removeDispatcher(dispatcher);
+      isRespawning = false;
       return;
     }
 
@@ -128,6 +134,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       onCrash: (r) => handleCrash(r, newWorker),
     });
     heartbeatMonitor.start();
+    isRespawning = false;
   }
 
   function start(): Promise<void> {
