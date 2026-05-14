@@ -20,7 +20,9 @@ export function sanitizeAttribute(name: string, value: string): { name: string; 
   if (/^on[a-z]+$/i.test(name)) return null;
   if (URL_ATTRS.has(name.toLowerCase())) {
     const trimmed = value.trim().toLowerCase();
-    if (trimmed.startsWith('javascript:') || trimmed.startsWith('data:text/html')) return null;
+    if (trimmed.startsWith('javascript:') || trimmed.startsWith('data:text/html')) {
+      return { name, value: '#' };
+    }
   }
   return { name, value };
 }
@@ -70,9 +72,9 @@ export function sanitizeNode(node: Element, blockSelectors: string[]): Element |
   }
 
   for (const attr of Array.from(node.attributes)) {
-    if (sanitizeAttribute(attr.name, attr.value) === null) {
-      node.removeAttribute(attr.name);
-    }
+    const result = sanitizeAttribute(attr.name, attr.value);
+    if (result === null) node.removeAttribute(attr.name);
+    else if (result.value !== attr.value) node.setAttribute(attr.name, result.value);
   }
   return node;
 }

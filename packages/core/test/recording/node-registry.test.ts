@@ -34,14 +34,14 @@ describe('sanitizeAttribute', () => {
     expect(sanitizeAttribute('ONCLICK', 'x')).toBeNull();
   });
 
-  it('drops javascript: in URL attributes', () => {
-    expect(sanitizeAttribute('href', 'javascript:void(0)')).toBeNull();
-    expect(sanitizeAttribute('src', '  javascript:alert(1)')).toBeNull();
-    expect(sanitizeAttribute('action', 'JAVASCRIPT:x')).toBeNull();
+  it('neutralizes javascript: in URL attributes to #', () => {
+    expect(sanitizeAttribute('href', 'javascript:void(0)')).toEqual({ name: 'href', value: '#' });
+    expect(sanitizeAttribute('src', '  javascript:alert(1)')).toEqual({ name: 'src', value: '#' });
+    expect(sanitizeAttribute('action', 'JAVASCRIPT:x')).toEqual({ name: 'action', value: '#' });
   });
 
-  it('drops data:text/html in URL attributes', () => {
-    expect(sanitizeAttribute('href', 'data:text/html,<script>x</script>')).toBeNull();
+  it('neutralizes data:text/html in URL attributes to #', () => {
+    expect(sanitizeAttribute('href', 'data:text/html,<script>x</script>')).toEqual({ name: 'href', value: '#' });
   });
 
   it('passes clean attributes unchanged', () => {
@@ -126,6 +126,16 @@ describe('sanitizeNode', () => {
   it('skips invalid blockSelectors without throwing', () => {
     const div = document.createElement('div');
     expect(() => sanitizeNode(div, [':::invalid'])).not.toThrow();
+  });
+
+  it('neutralizes javascript: href to # in the live DOM', () => {
+    const a = document.createElement('a');
+    a.setAttribute('href', 'javascript:void(0)');
+    a.setAttribute('class', 'link');
+    const result = sanitizeNode(a, []);
+    expect(result).toBe(a);
+    expect(a.getAttribute('href')).toBe('#');     // neutralized, not dropped
+    expect(a.getAttribute('class')).toBe('link'); // unaffected
   });
 });
 

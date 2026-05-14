@@ -54,8 +54,12 @@ export class DOMObserver {
         const el = record.target as Element;
         const value = el.getAttribute(record.attributeName);
         const result = sanitizeAttribute(record.attributeName, value ?? '');
-        if (result === null) continue;
-        emit({ type: 'attr-change', nodeId: nodeRegistry.getId(el), name: result.name, value, ts: performance.now() });
+        if (result === null) {
+          el.removeAttribute(record.attributeName);
+          continue;
+        }
+        if (result.value !== (value ?? '')) el.setAttribute(result.name, result.value);
+        emit({ type: 'attr-change', nodeId: nodeRegistry.getId(el), name: result.name, value: result.value, ts: performance.now() });
       } else if (record.type === 'characterData') {
         const textNode = record.target as Text;
         const parent = textNode.parentElement;
