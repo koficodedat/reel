@@ -1,0 +1,47 @@
+import { createRecorder } from '../../src/index.js';
+import { encodeEvent } from '../../src/index.js';
+import type { RecorderConfig } from '../../src/index.js';
+
+declare global {
+  interface Window {
+    __testHooks: {
+      createAndStart(config?: RecorderConfig): Promise<void>;
+      stop(): Promise<void>;
+      writeTestEvent(eventType: number): boolean;
+      getState(): string;
+      injectCrash(): void;
+    };
+    __recorder: ReturnType<typeof createRecorder> | null;
+    __currentWorker: Worker | null;
+  }
+}
+
+window.__recorder = null;
+window.__currentWorker = null;
+
+window.__testHooks = {
+  async createAndStart(config: RecorderConfig = {}) {
+    window.__recorder = createRecorder(config);
+    await window.__recorder.start();
+  },
+
+  async stop() {
+    await window.__recorder?.stop();
+  },
+
+  writeTestEvent(eventType: number): boolean {
+    if (!window.__recorder) return false;
+    const data = encodeEvent(eventType, 0, new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+    return window.__recorder.writeEvent(data);
+  },
+
+  getState(): string {
+    return window.__recorder?.getState() ?? 'no-recorder';
+  },
+
+  injectCrash(): void {
+    window.__currentWorker?.terminate();
+  },
+};
+
+document.getElementById('status')!.textContent = 'ready';

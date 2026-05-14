@@ -10,5 +10,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     pool: 'forks',
+    exclude: ['test/tier2/**', 'node_modules/**'],
   },
 });
