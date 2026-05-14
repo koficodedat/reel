@@ -51,11 +51,11 @@ The recording layer is fully testable in isolation without the SAB/Worker pipeli
 | File | Responsibility |
 |------|----------------|
 | `src/recording/events.ts` | `RecordingEvent` discriminated union; all event shapes |
-| `src/recording/node-registry.ts` | `NodeRegistry` class: `getId`, `has`; `sanitizeNode`; `sanitizeAttribute`; `serializeFormState`; `blockSelectors` placeholder |
+| `src/recording/node-registry.ts` | `NodeRegistry` class: `getId`, `has`; `sanitizeNode`; `sanitizeAttribute`; `sanitizeSvgTree`; `serializeFormState`; `blockSelectors` placeholder |
 | `src/recording/dom-observer.ts` | `DOMObserver` class: install/uninstall `MutationObserver`; routes mutations through dispatcher |
 | `src/recording/css-observer.ts` | `CSSObserver` class: `adoptedStyleSheets` proxy; `wrapDocumentStyleSheets`; dynamic sheet microtask; `insertRule`/`deleteRule`/`replaceSync` proxies; double-wrap guard |
 | `src/recording/event-capturer.ts` | `EventCapturer` class: install/uninstall all event listeners and monkey-patches; URL redaction |
-| `src/recording/index.ts` | `installRecording(dispatcher, config)` + `uninstallRecording()` coordinator |
+| `src/recording/index.ts` | `installRecording(config)` + `uninstallRecording()` coordinator; fan-out via `globalDispatchers` (no dispatcher param) |
 
 **Modified files:**
 
@@ -93,6 +93,7 @@ export type NodeRemovedEvent  = { type: 'node-removed';  nodeId: number }
 export type AttrChangeEvent   = { type: 'attr-change';   nodeId: number; name: string; value: string | null; ts: number }
 export type CharDataEvent     = { type: 'char-data';     nodeId: number; text: string; ts: number }
 export type PointerEvent_     = { type: 'pointer';       kind: 'pointerdown' | 'pointermove' | 'pointerup'; targetNodeId: number; retargeted: boolean; ts: number }
+// retargeted: true when composedPath()[0] !== e.target (Shadow DOM re-targeting corrected the target)
 export type KeyboardEvent_    = { type: 'keyboard';      kind: 'keydown' | 'keyup'; key: string; ts: number }
 export type InputEvent_       = { type: 'input';         targetNodeId: number; value: string; ts: number }
 export type FocusEvent_       = { type: 'focus';         kind: 'focusin' | 'focusout'; targetNodeId: number; ts: number }
@@ -203,6 +204,9 @@ emit({ type: 'node-added', nodeId, parentId, nextSiblingId, serialized });
 Width/height from `element.getBoundingClientRect()` at serialization time (integer pixels).
 The original node's ID is preserved via `nodeRegistry.getId(originalNode)`. Children are not walked.
 
+Note: JSDOM always returns `{width: 0, height: 0}` from `getBoundingClientRect()`. Tests for blocked
+elements should assert the `data-sr-blocked` attribute presence, not specific pixel dimensions.
+
 `sanitizeAttribute` drops:
 - Any attribute matching `/^on[a-z]+$/i` (event handlers)
 - `javascript:` and `data:text/html` in known URL attributes (`href`, `src`, `xlink:href`, `action`, `formaction`)
@@ -223,9 +227,23 @@ observer.observe(document.documentElement, {
 ```
 
 `handleMutations(records)` fans out to all active dispatchers:
-- `childList` → `NodeAddedEvent` / `NodeRemovedEvent` (each added node fully serialized via `NodeRegistry.getId`; removed node by existing ID)
+- `childList` → `NodeAddedEvent` / `NodeRemovedEvent`:
+  - Added node: sanitize, then serialize with `nodeRegistry.getId(addedNode)` (see calling pattern above)
+  - Removed node: **only emit if `nodeRegistry.has(node)`** — nodes present in the DOM before
+    `installRecording()` was called were never assigned an ID; emitting a `node-removed` for them
+    would produce an event the replay engine can never reconcile.
+    ```typescript
+    if (!nodeRegistry.has(removedNode)) return;
+    emit({ type: 'node-removed', nodeId: nodeRegistry.getId(removedNode) });
+    ```
 - `attributes` → `AttrChangeEvent` (passes through `sanitizeAttribute`; null result = attribute dropped, event not emitted)
-- `characterData` → `CharDataEvent` (skipped when target is `<script>` or `<style>`)
+- `characterData` → `CharDataEvent` — skipped when the text node's **parent element** is `<script>`
+  or `<style>`. The mutation target is the text node itself, not the element — check
+  `target.parentElement?.tagName`:
+  ```typescript
+  const parent = (record.target as Text).parentElement;
+  if (parent?.tagName === 'SCRIPT' || parent?.tagName === 'STYLE') return;
+  ```
 - Added `<style>` / `<link rel="stylesheet">` → calls an injected `onSheetAdded(node)` callback via `queueMicrotask`
 
 `DOMObserver` accepts an `onSheetAdded?: (node: HTMLStyleElement | HTMLLinkElement) => void` callback at construction. The coordinator wires this to `CSSObserver.handleSheetAdded` — no direct cross-import between the two modules.
@@ -249,7 +267,12 @@ class SheetRegistry {
 `wrapCSSStyleSheet(sheet)`:
 1. Guard: if `wrappedSheets.has(sheet)`, return immediately
 2. `wrappedSheets.add(sheet)`; `sheetId = sheetRegistry.register(sheet)`
-3. Patch `insertRule`, `deleteRule`, `replaceSync` — call original, then fan-out `CSSInsertEvent` / `CSSDeleteEvent` / `CSSReplaceEvent`
+3. Patch `insertRule`, `deleteRule`, `replaceSync` — call original, then fan-out:
+   - `insertRule`: emit `CSSInsertEvent` with `index` set to the **return value** of `insertRule()`
+     (the actual insertion index — browser may clamp the requested index to a valid range, so the
+     return value is what the replay engine must use, not the argument)
+   - `deleteRule`: emit `CSSDeleteEvent` with the index argument
+   - `replaceSync`: emit `CSSReplaceEvent` with the full text argument
 
 Note: TypeScript's bundled DOM types do not always include `replaceSync` on `CSSStyleSheet`. Use
 `(sheet as any).replaceSync` or add a local `declare global { interface CSSStyleSheet { replaceSync(text: string): void } }`
@@ -273,9 +296,17 @@ prototype level) is explicitly restored via `Object.defineProperty`.
   when the proxy fires for subsequent setter calls)
 
 `Document.prototype.adoptedStyleSheets` proxy:
+- **Feature-detection guard first**: check `Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets')`.
+  If `undefined`, the browser does not support Constructable Stylesheets — skip proxy installation
+  entirely and record `prevDescriptor = null` so `restore()` is also a no-op:
+  ```typescript
+  const prevDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets');
+  if (!prevDescriptor) return; // not supported (Safari < 16.4, old Firefox) — skip
+  ```
 - Captures previous descriptor (`get`/`set`) with `Object.getOwnPropertyDescriptor`
 - New `set` calls `wrapCSSStyleSheet` on each sheet, calls through to `prevSetter`
 - `configurable: true` so the descriptor can be restored by `Object.defineProperty` at `uninstallRecording`
+- `restore()` must be a no-op when proxy was never installed (prevDescriptor was null)
 
 `handleSheetAdded(node)` — called from `DOMObserver` via `queueMicrotask`:
 
@@ -303,25 +334,39 @@ fan-out is gated by `d.active` (which will be false for all removed dispatchers)
 
 ### `EventCapturer` (`src/recording/event-capturer.ts`)
 
-Registers listeners on both `document` and `window` (when `captureEventsAt: 'both'`).
+**Event table** — "Category" determines registration target; see registration rules below:
 
-**Event table:**
+| Events | Category | Notes |
+|--------|----------|-------|
+| `pointerdown`, `pointermove`, `pointerup` | propagating | `composedPath()[0]` target |
+| `keydown`, `keyup` | propagating | `e.key` only, no value |
+| `input` | propagating | `(target as HTMLInputElement \| HTMLTextAreaElement).value ?? ''`; skip when target has no `.value` (contenteditable) |
+| `change` | propagating | same `InputEvent_` shape as `input`; captures commit-time value on `<select>`, `<input type="checkbox">` |
+| `focusin`, `focusout` | propagating | |
+| `scroll` | propagating | timestamp-gated (see below) |
+| `resize` | win-only | `window.innerWidth` / `window.innerHeight` |
+| `visibilitychange` | doc-only | `document.hidden` |
+| `selectionchange` | doc-only | `window.getSelection()?.toString()` |
+| `paste`, `copy`, `cut` | propagating | `captureClipboardContent` opt-in; content from `e.clipboardData.getData('text/plain')` |
+| `dragstart`, `drop` | propagating | `captureDragContent` opt-in |
+| `popstate` | win-only | `method: 'pop'`; plain listener, not a patch |
 
-| Events | Target(s) | Notes |
-|--------|-----------|-------|
-| `pointerdown`, `pointermove`, `pointerup` | doc + win | `composedPath()[0]` target |
-| `keydown`, `keyup` | doc + win | `e.key` only, no value |
-| `input`, `change` | doc + win | `(target as HTMLInputElement).value` |
-| `focusin`, `focusout` | doc + win | |
-| `scroll` | doc + win | timestamp-gated (see below) |
-| `resize` | win only | viewport dimensions |
-| `visibilitychange` | doc only | `document.hidden` |
-| `selectionchange` | doc only | `window.getSelection()?.toString()` |
-| `paste`, `copy`, `cut` | doc + win | `captureClipboardContent` opt-in |
-| `dragstart`, `drop` | doc + win | `captureDragContent` opt-in |
-| `popstate` | win only | `method: 'pop'`; plain listener, not a patch |
+All listeners use `{ capture: true }` to catch events before host `stopImmediatePropagation`.
 
-All with `{ capture: true }` to catch events before host `stopImmediatePropagation`.
+**Registration rules** — the "Target(s)" column does not mean "register on both." Registering the
+same event on both `document` and `window` with `{ capture: true }` causes double-emission: the
+window capture fires first, then the document capture, both for the same event object. Instead:
+
+| `captureEventsAt` | `propagating` events | `doc-only` events | `win-only` events |
+|---|---|---|---|
+| `'document'` | register on `document` | register on `document` | **not registered** (missed) |
+| `'window'` | register on `window` | **not registered** | register on `window` |
+| `'both'` | register on `window`* | register on `document` | register on `window` |
+
+\* For `'both'`, `propagating` events go to `window` (window capture with `{ capture: true }` catches
+all events on every descendant element, so a single window listener is sufficient). `doc-only` events
+are additionally registered on `document` since they never propagate to window. This produces exactly
+**one** handler invocation per event with no deduplication logic needed.
 
 **Scroll throttle** — timestamp gate using `performance.now()`. No `requestAnimationFrame`
 (JSDOM has no rAF, and rAF would not be mockable with Vitest fake timers):
@@ -349,8 +394,16 @@ Under Vitest fake timers, `performance.now()` is controlled by `vi.setSystemTime
 can advance time to trigger or suppress throttled events.
 
 **SPA navigation patches** — monkey-patches on `history` (`configurable: true`, chaining):
-- `history.pushState` → `NavigationEvent_` with `method: 'push'`
-- `history.replaceState` → `method: 'replace'`
+- `history.pushState(state, title, url?)` → `NavigationEvent_` with `method: 'push'`
+- `history.replaceState(state, title, url?)` → `method: 'replace'`
+
+URL capture: the third argument can be `undefined` or `null` (both are valid and mean "keep current
+URL"). In that case emit `location.href` (the current URL after the state change, which the browser
+doesn't modify when URL is absent):
+```typescript
+const url = typeof rawUrl === 'string' ? redactUrl(rawUrl, config.privacy.redactUrlParams)
+                                       : location.href;
+```
 
 `popstate` is a normal DOM event (plain `window.addEventListener` in the event table above),
 not a monkey-patch. `uninstall()` removes it via `removeEventListener` like any other listener.
@@ -622,6 +675,11 @@ install cycle.
 Because `installRecording` is reference-counted, the `beforeEach/afterEach` pair above produces
 exactly one install and one uninstall per test — no leaks, no leftover patches.
 
+**`nodeRegistry` counter persists across tests** — it is a module-level singleton with an
+ever-incrementing counter. Tests must not assert specific node ID values (e.g., "the first node
+gets ID 1"). Assert that `getId(a) === getId(a)` (stability) and `getId(a) !== getId(b)` (uniqueness),
+not that `getId(a) === 1`.
+
 ### Key Test Scenarios
 
 **NodeRegistry (`test/recording/node-registry.test.ts`):**
@@ -660,26 +718,32 @@ exactly one install and one uninstall per test — no leaks, no leftover patches
 - After `uninstallRecording`: assigning `document.adoptedStyleSheets = [sheet]` produces NO event (descriptor restored); subsequent `insertRule` also produces no event (`d.active` gate)
 
 **EventCapturer (`test/recording/event-capturer.test.ts`):**
-- `pointerdown` → `pointer` event; `composedPath()[0]` used as target node
+- `pointerdown` → `pointer` event; `composedPath()[0]` used as target node; `retargeted: true` when `composedPath()[0] !== e.target` (Shadow DOM re-targeting)
 - `keydown` → `key` field captured; no `.value` field
-- `input` → `.value` captured
+- `input` on `<input>` → `.value` captured; `input` on contenteditable (no `.value`) → `value: ''`
+- `change` on `<select>` → `InputEvent_` with selected `.value`
 - `focusin` / `focusout` → `focus` events with correct `kind`
-- `scroll`: fire 3 scroll events within 16ms → only first emitted; advance `performance.now()` past 16ms → next fires
-- `resize` on window → `resize` event with `width`/`height`
+- `scroll` (element): fire 3 scroll events within 16ms → only first emitted; advance `performance.now()` past 16ms → next fires
+- `scroll` (page — `e.target === document`): `x`/`y` from `window.scrollX`/`window.scrollY`, not `scrollLeft`/`scrollTop`
+- `resize` on window → `resize` event with `window.innerWidth`/`window.innerHeight`
 - `visibilitychange` → `visibility` event with `hidden: true/false`
 - `selectionchange` → `selection` event with selected text
 - `popstate` → `navigation` event with `method: 'pop'`
 - `paste` with `captureClipboardContent: false` → `content: '<elided>'`
-- `paste` with `captureClipboardContent: true` → actual clipboard text
-- `pushState(...)` → `navigation` event with `method: 'push'`; URL redacted for configured params (`?token=` → `?token=[REDACTED]`)
+- `paste` with `captureClipboardContent: true` → `e.clipboardData.getData('text/plain')` content
+- `pushState('/path')` → `navigation` event with `method: 'push'`; URL redacted (`?token=` → `?token=[REDACTED]`)
+- `pushState(null, '', undefined)` → URL falls back to `location.href`
 - `replaceState(...)` → `method: 'replace'`
-- `captureEventsAt: 'document'` → listeners on `document` only; synthetic event dispatched on `window` is not captured
+- `captureEventsAt: 'document'`: `propagating` events on `document`; `resize` and `popstate` (win-only) not captured
+- `captureEventsAt: 'both'`: `propagating` events on `window` + `doc-only` on `document`; no double-emission
 - After `uninstall()`: `pushState` calls original; no events emitted; all listeners removed
 
 **Coordinator (`test/recording/recording-coordinator.test.ts`):**
 - Single install/uninstall cycle: after uninstall, no `node-added` events from mutations
 - Reference counting: two `installRecording` calls → first `uninstallRecording` still records; second uninstall removes patches
-- `installRecording` called in Node.js (SSR): no-op, no crash
+- `installRecording` SSR guard: use `vi.stubGlobal('document', undefined)` to simulate a non-browser
+  environment inside the JSDOM suite; verify `installRecording` returns without throwing and no
+  observers are connected. Restore with `vi.unstubAllGlobals()` in `afterEach`.
 - `uninstallRecording` before `installRecording`: no-op, no crash (idempotent)
 - Two recorders active simultaneously: mutations fan out to both dispatchers; one stops → remaining recorder still receives events
 - Dispatcher `active: false` → DOM mutations produce no `node-added` events even while observer is connected
