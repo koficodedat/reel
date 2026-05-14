@@ -15,6 +15,7 @@ import { assertTransition, type RecorderState } from './state-machine.js';
 import { resolveConfig } from './config/resolve.js';
 import { isSSR, NoOpRecorder } from './no-op-recorder.js';
 import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
+import { installRecording, uninstallRecording } from './recording/index.js';
 
 export type { RecorderState };
 
@@ -205,6 +206,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
       assertTransition(state, 'recording');
       state = 'recording';
+      installRecording(cfg);
       startPromise = null;
     })();
 
@@ -220,6 +222,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     assertTransition(state, 'stopping');
 
     heartbeatMonitor?.stop();
+    uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
     state = 'stopping';
 
@@ -248,6 +251,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     heartbeatMonitor?.stop();
+    uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
     state = 'discarding';
 
