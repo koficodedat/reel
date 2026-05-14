@@ -90,3 +90,9 @@ export function serializeFormState(node: Element): FormState | null {
   if (tag === 'select') return { liveSelectedIndex: (node as HTMLSelectElement).selectedIndex };
   return null;
 }
+
+export function serializeAttributes(el: Element): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const attr of Array.from(el.attributes)) attrs[attr.name] = attr.value;
+  return attrs;
+}

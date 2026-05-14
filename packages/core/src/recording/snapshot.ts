@@ -1,11 +1,5 @@
-import { nodeRegistry, sanitizeNode, serializeFormState } from './node-registry.js';
+import { nodeRegistry, sanitizeNode, serializeFormState, serializeAttributes } from './node-registry.js';
 import type { FullSnapshotEvent, SerializedNode } from './events.js';
-
-function serializeAttributes(el: Element): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  for (const attr of Array.from(el.attributes)) attrs[attr.name] = attr.value;
-  return attrs;
-}
 
 function serializeNode(node: Node, blockSelectors: string[]): SerializedNode | null {
   if (node.nodeType === Node.ELEMENT_NODE) {

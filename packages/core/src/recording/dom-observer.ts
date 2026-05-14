@@ -1,11 +1,9 @@
-import { nodeRegistry, sanitizeNode, sanitizeAttribute } from './node-registry.js';
+import { nodeRegistry, sanitizeNode, sanitizeAttribute, serializeAttributes } from './node-registry.js';
 import { emit } from './emit.js';
 import type { SerializedNode } from './events.js';
 
 function serializeElement(node: Element): SerializedNode {
-  const attrs: Record<string, string> = {};
-  for (const attr of Array.from(node.attributes)) attrs[attr.name] = attr.value;
-  return { nodeType: node.nodeType, tagName: node.tagName.toLowerCase(), attributes: attrs, nodeId: nodeRegistry.getId(node) };
+  return { nodeType: node.nodeType, tagName: node.tagName.toLowerCase(), attributes: serializeAttributes(node), nodeId: nodeRegistry.getId(node) };
 }
 
 export class DOMObserver {
