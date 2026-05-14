@@ -1,0 +1,11 @@
+{
+  "name": "reel",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "dev": "pnpm --filter @reel/core dev",
+    "build": "pnpm --filter @reel/core build",
+    "test": "pnpm --filter @reel/core test",
+    "typecheck": "pnpm --filter @reel/core typecheck"
+  }
+}
