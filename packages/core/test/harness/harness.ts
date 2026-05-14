@@ -1,6 +1,6 @@
 import { createRecorder } from '../../src/index.js';
-import { encodeEvent } from '../../src/index.js';
 import type { SessionRecorderConfigInput } from '../../src/index.js';
+import { encodeEvent } from '../../src/worker/serializer.js';
 
 declare global {
   interface Window {
