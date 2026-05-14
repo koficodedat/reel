@@ -1,7 +1,7 @@
 import { HEAD, TAIL, STOP, SLOT_SIZE } from '../transport/sab-constants.js';
 import { writeHeartbeat } from './heartbeat.js';
 
-export type SlotProcessor = (buf: Uint8Array) => Promise<void>;
+export type SlotProcessor = (buf: Uint8Array) => Promise<unknown>;
 
 // Single pre-allocated buffer — no per-slot slice() allocation.
 const processingBuffer = new Uint8Array(SLOT_SIZE);
