@@ -21,6 +21,7 @@ export const BASE_DEFAULTS: SessionRecorderConfig = {
     readyTimeoutMs: 10_000,
     stopTimeoutMs: 5000,
     batchSizeMs: 1000,
+    maxRespawns: 3,
   },
   canvas: { enabled: true, webgl: false, targetFPS: 24, quality: 'adaptive', mask: false, maskSelectors: [] },
   replay: { animationSync: 'approximate', approximateDropThreshold: 2.0, defaultSpeed: 1, allowScrubbing: true, fastForwardCoalesce: true },

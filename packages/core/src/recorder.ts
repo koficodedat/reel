@@ -56,6 +56,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let stopPromise: Promise<void> | null = null;
   let discardPromise: Promise<void> | null = null;
   let isRespawning = false;
+  let respawnCount = 0;
   let totalEvents = 0;
 
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -100,6 +101,15 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (state !== 'recording') return;
     if (isRespawning) return;
     isRespawning = true;
+
+    if (respawnCount >= cfg.worker.maxRespawns) {
+      isRespawning = false;
+      state = 'stopped';
+      dispatcher && removeDispatcher(dispatcher);
+      emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
+      return;
+    }
+    respawnCount++;
 
     heartbeatMonitor?.stop();
     crashedWorker.terminate();

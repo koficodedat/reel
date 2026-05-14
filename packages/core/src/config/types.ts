@@ -31,6 +31,7 @@ export interface SessionRecorderConfigInput {
     readyTimeoutMs?: number;
     stopTimeoutMs?: number;
     batchSizeMs?: number;
+    maxRespawns?: number;
   };
   canvas?: {
     enabled?: boolean;
@@ -104,6 +105,7 @@ export interface SessionRecorderConfig {
     readyTimeoutMs: number;
     stopTimeoutMs: number;
     batchSizeMs: number;
+    maxRespawns: number;
   };
   canvas: { enabled: boolean; webgl: boolean; targetFPS: number; quality: 'exact' | 'adaptive'; mask: boolean; maskSelectors: string[]; };
   replay: { animationSync: 'frame-perfect' | 'approximate'; approximateDropThreshold: number; defaultSpeed: number; allowScrubbing: boolean; fastForwardCoalesce: boolean; };

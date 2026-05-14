@@ -46,4 +46,11 @@ export function validateConfig(config: SessionRecorderConfig): void {
       reason: 'Must be a power of 2 for ring-buffer wraparound: (tail + 1) % capacity',
     });
   }
+
+  if (config.worker.maxRespawns < 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'worker.maxRespawns',
+      reason: 'Must be >= 0 (0 disables crash recovery)',
+    });
+  }
 }
