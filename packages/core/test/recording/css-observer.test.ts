@@ -21,8 +21,8 @@ afterEach(() => {
   globalDispatchers.delete(dispatcher);
   // Remove any own-property adoptedStyleSheets that a test may have set when no accessor was active,
   // and clear the backing store so the synthetic accessor starts clean for the next test.
-  try { delete (document as Record<string, unknown>).adoptedStyleSheets; } catch { /* ignore */ }
-  try { delete (document as Record<string, unknown>).__reel_adoptedStyleSheets__; } catch { /* ignore */ }
+  try { delete (document as unknown as Record<string, unknown>).adoptedStyleSheets; } catch { /* ignore */ }
+  try { delete (document as unknown as Record<string, unknown>).__reel_adoptedStyleSheets__; } catch { /* ignore */ }
 });
 
 describe('CSSObserver — wrapDocumentStyleSheets', () => {
@@ -104,7 +104,8 @@ describe('CSSObserver — adoptedStyleSheets proxy', () => {
 describe('CSSObserver — replaceSync', () => {
   it('emits css-replace when replaceSync is called on a wrapped sheet', () => {
     const sheet = new CSSStyleSheet();
-    // JSDOM 24 does not implement replaceSync — polyfill so the wrap path executes
+    // JSDOM 24 does not implement replaceSync. Polyfill must be added before
+    // document.adoptedStyleSheets = [sheet] so wrapCSSStyleSheet reads it at wrap time.
     if (!(sheet as unknown as Record<string, unknown>).replaceSync) {
       (sheet as unknown as { replaceSync(text: string): void }).replaceSync = () => {};
     }

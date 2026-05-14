@@ -71,6 +71,23 @@ describe('DOMObserver — attributes', () => {
     if (ev?.type === 'attr-change') expect(ev.name).toBe('class');
   });
 
+  it('emits attr-change with neutralized value and patches live DOM for javascript: href mutation', async () => {
+    const a = document.createElement('a');
+    a.setAttribute('href', '/safe');
+    document.body.appendChild(a);
+    await Promise.resolve();
+    events.length = 0;
+    a.setAttribute('href', 'javascript:void(0)');
+    await Promise.resolve();
+    const ev = events.find(e => e.type === 'attr-change');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'attr-change') {
+      expect(ev.name).toBe('href');
+      expect(ev.value).toBe('#');
+    }
+    expect(a.getAttribute('href')).toBe('#'); // live DOM must also be neutralized
+  });
+
   it('does NOT emit attr-change for on* attributes (sanitizeAttribute drops them)', async () => {
     const div = document.createElement('div');
     document.body.appendChild(div);
