@@ -178,6 +178,17 @@ describe('EventCapturer — SPA navigation', () => {
   });
 });
 
+describe('EventCapturer — captureEventsAt: window', () => {
+  it('does not capture visibilitychange (doc-only) when captureEventsAt is window', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ captureEventsAt: 'window' }));
+    capturer.install();
+    events.length = 0;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(events.filter(e => e.type === 'visibility')).toHaveLength(0);
+  });
+});
+
 describe('EventCapturer — captureEventsAt: document', () => {
   it('does not capture resize (win-only) when captureEventsAt is document', () => {
     capturer.uninstall();

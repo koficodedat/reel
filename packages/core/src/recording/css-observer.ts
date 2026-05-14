@@ -1,11 +1,4 @@
-import { globalDispatchers } from '../dispatcher.js';
-import type { RecordingEvent } from './events.js';
-
-function emit(event: RecordingEvent): void {
-  for (const d of globalDispatchers) {
-    if (d.active) d.record(event);
-  }
-}
+import { emit } from './emit.js';
 
 class SheetRegistry {
   private map = new WeakMap<CSSStyleSheet, number>();

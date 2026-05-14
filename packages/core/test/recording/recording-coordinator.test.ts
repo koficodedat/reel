@@ -77,6 +77,24 @@ describe('Recording coordinator — SSR guard', () => {
   });
 });
 
+describe('Recording coordinator — multi-dispatcher fan-out', () => {
+  it('delivers the same events to all active dispatchers simultaneously', async () => {
+    const events2: RecordingEvent[] = [];
+    const d2: Dispatcher = { active: true, record: (e) => events2.push(e) };
+    globalDispatchers.add(d2);
+
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+
+    expect(events.some(e => e.type === 'node-added')).toBe(true);
+    expect(events2.some(e => e.type === 'node-added')).toBe(true);
+
+    document.body.removeChild(div);
+    globalDispatchers.delete(d2);
+  });
+});
+
 describe('Recording coordinator — dispatcher active gate', () => {
   it('inactive dispatcher receives no events even while observer is connected', async () => {
     dispatcher.active = false;

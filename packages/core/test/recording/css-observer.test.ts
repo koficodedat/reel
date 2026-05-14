@@ -19,6 +19,10 @@ beforeEach(() => {
 afterEach(() => {
   cssObserver.restore();
   globalDispatchers.delete(dispatcher);
+  // Remove any own-property adoptedStyleSheets that a test may have set when no accessor was active,
+  // and clear the backing store so the synthetic accessor starts clean for the next test.
+  try { delete (document as Record<string, unknown>).adoptedStyleSheets; } catch { /* ignore */ }
+  try { delete (document as Record<string, unknown>).__reel_adoptedStyleSheets__; } catch { /* ignore */ }
 });
 
 describe('CSSObserver — wrapDocumentStyleSheets', () => {
@@ -94,6 +98,21 @@ describe('CSSObserver — adoptedStyleSheets proxy', () => {
     document.adoptedStyleSheets = [sheet];
     sheet.insertRule('.x {}', 0);
     expect(events.filter(e => e.type === 'css-insert')).toHaveLength(0);
+  });
+});
+
+describe('CSSObserver — replaceSync', () => {
+  it('emits css-replace when replaceSync is called on a wrapped sheet', () => {
+    const sheet = new CSSStyleSheet();
+    // JSDOM 24 does not implement replaceSync — polyfill so the wrap path executes
+    if (!(sheet as unknown as Record<string, unknown>).replaceSync) {
+      (sheet as unknown as { replaceSync(text: string): void }).replaceSync = () => {};
+    }
+    document.adoptedStyleSheets = [sheet]; // triggers wrapCSSStyleSheet
+    (sheet as unknown as { replaceSync(text: string): void }).replaceSync('.a { color: red }');
+    const ev = events.find(e => e.type === 'css-replace');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'css-replace') expect(ev.text).toBe('.a { color: red }');
   });
 });
 

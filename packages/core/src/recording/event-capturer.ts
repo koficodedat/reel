@@ -1,13 +1,6 @@
 import { nodeRegistry } from './node-registry.js';
-import { globalDispatchers } from '../dispatcher.js';
-import type { RecordingEvent } from './events.js';
+import { emit } from './emit.js';
 import type { SessionRecorderConfig } from '../config/types.js';
-
-function emit(event: RecordingEvent): void {
-  for (const d of globalDispatchers) {
-    if (d.active) d.record(event);
-  }
-}
 
 function redactUrl(url: string, params: string[]): string {
   try {
@@ -111,7 +104,7 @@ export class EventCapturer {
   };
 
   private handleInput = (e: Event): void => {
-    const target = e.target as HTMLInputElement | HTMLTextAreaElement | null;
+    const target = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!target) return;
     const value = target.value ?? '';
     emit({ type: 'input', targetNodeId: nodeRegistry.getId(target), value, ts: (e as InputEvent).timeStamp });
