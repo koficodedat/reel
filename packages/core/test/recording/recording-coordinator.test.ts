@@ -106,3 +106,37 @@ describe('Recording coordinator — dispatcher active gate', () => {
     document.body.removeChild(div);
   });
 });
+
+describe('Recording coordinator — snapshot', () => {
+  it('first emitted event is full-snapshot', () => {
+    expect(events[0]?.type).toBe('full-snapshot');
+  });
+
+  it('snapshot root is the html element', () => {
+    const snapshot = events[0];
+    if (snapshot?.type !== 'full-snapshot') throw new Error('expected full-snapshot');
+    expect(snapshot.node.tagName).toBe('html');
+  });
+
+  it('subsequent node-added parentId matches the body nodeId from the snapshot', async () => {
+    const snapshot = events[0];
+    if (snapshot?.type !== 'full-snapshot') throw new Error('expected full-snapshot');
+
+    // Find the body node in the snapshot tree (html → body)
+    const bodyNode = snapshot.node.childNodes?.find(n => n.tagName === 'body');
+    expect(bodyNode).toBeDefined();
+
+    // Append a div — DOMObserver emits node-added with parentId = body's nodeId
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+
+    const nodeAdded = events.find(e => e.type === 'node-added');
+    expect(nodeAdded).toBeDefined();
+    if (nodeAdded?.type === 'node-added') {
+      expect(nodeAdded.parentId).toBe(bodyNode!.nodeId);
+    }
+
+    document.body.removeChild(div);
+  });
+});
