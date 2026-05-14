@@ -8,9 +8,9 @@
 ## Goal
 
 Wire a live DOM recording layer into the hardened recorder from Phase 1.1. After this phase,
-real DOM mutations, user events, and CSS changes flow through the dispatcher into `processSlot`
-(which remains a stub — Phase 1.3 adds binary encoding). The recording layer is fully testable
-in isolation without the SAB/Worker pipeline.
+real DOM mutations, user events, and CSS changes flow as typed `RecordingEvent` objects through
+the dispatcher's `record()` method (a no-op stub until Phase 1.3 adds binary encoding).
+The recording layer is fully testable in isolation without the SAB/Worker pipeline.
 
 ## Scope
 
@@ -18,7 +18,7 @@ in isolation without the SAB/Worker pipeline.
 - `NodeRegistry` — lazy `WeakMap<Node, number>` ID assignment with `getId`, `has`
 - `sanitizeNode` + `sanitizeAttribute` — integrated with every mutation and node-add
 - `blockSelectors` placeholder substitution (placeholder node ID preserved, children not walked)
-- `serializeFormState` — `liveValue`, `liveChecked`, `liveSelectedIndex` per element
+- `serializeFormState` — defined (`liveValue`, `liveChecked`, `liveSelectedIndex`) but not called until Phase 1.3 when checkpoints are written
 - `DOMObserver` — `MutationObserver` on `document.documentElement` with full options per §4.1
 - `EventCapturer` — all 11 event categories, `composedPath()[0]` correction, `captureEventsAt: 'both'`,
   SPA nav monkey-patch (`pushState`/`replaceState`/`popstate`), URL redaction, clipboard/drag opt-in
@@ -61,11 +61,10 @@ in isolation without the SAB/Worker pipeline.
 
 | File | Change |
 |------|--------|
-| `src/dispatcher.ts` | Add `record(event: RecordingEvent): void` method; export `globalDispatchers` |
-| `src/recorder.ts` | Call `installRecording` / `uninstallRecording` in start/stop/discard sequences |
-| `src/config/types.ts` | Ensure `blockSelectors`, `privacy.*` config fields are present |
-| `src/index.ts` | Re-export `RecordingEvent` type for downstream consumers |
-| `vite.config.ts` | Per-file JSDOM environment for `test/recording/**` |
+| `src/dispatcher.ts` | Add `record(event: RecordingEvent): void` stub to `Dispatcher` interface and `createDispatcher` factory (`globalDispatchers` is already exported) |
+| `src/recorder.ts` | Call `installRecording` / `uninstallRecording` at correct points in start/stop/discard |
+| `src/config/types.ts` | No changes needed — all required fields already exist from Phase 1.1 |
+| `vite.config.ts` | No global config change needed — recording tests use per-file `@vitest-environment jsdom` pragma |
 
 **New test files:**
 
@@ -161,6 +160,7 @@ export function serializeFormState(node: Element): FormState | null { ... }
      style="background:#eee; width:{width}px; height:{height}px;"
      data-sr-original-tag="{tagName}" />
 ```
+Width/height are read from `element.getBoundingClientRect()` at serialization time (integer pixels).
 The placeholder gets a node ID via `nodeRegistry.getId(originalNode)`. Children are not walked.
 
 `sanitizeAttribute` drops:
@@ -192,22 +192,46 @@ observer.observe(document.documentElement, {
 
 ### `CSSObserver` (`src/recording/css-observer.ts`)
 
-**Sheet registry**: `WeakMap<CSSStyleSheet, number>` for sheet IDs.
-**Double-wrap guard**: `WeakSet<CSSStyleSheet>`.
+**`SheetRegistry`** — class wrapping a WeakMap with an auto-incrementing counter:
+```typescript
+class SheetRegistry {
+  private map = new WeakMap<CSSStyleSheet, number>();
+  private counter = 0;
+  register(sheet: CSSStyleSheet): number {
+    if (!this.map.has(sheet)) this.map.set(sheet, ++this.counter);
+    return this.map.get(sheet)!;
+  }
+}
+```
+
+**Double-wrap guard**: `WeakSet<CSSStyleSheet>` — `wrappedSheets.has(sheet)` before any patch.
 
 `wrapCSSStyleSheet(sheet)`:
-1. Guard: if already in `wrappedSheets`, return
-2. Register in `sheetRegistry`, get `sheetId`
-3. Patch `insertRule`, `deleteRule`, `replaceSync` — call through, then fan-out `CSSInsertEvent` / `CSSDeleteEvent` / `CSSReplaceEvent`
+1. Guard: if `wrappedSheets.has(sheet)`, return immediately
+2. `wrappedSheets.add(sheet)`; `sheetId = sheetRegistry.register(sheet)`
+3. Patch `insertRule`, `deleteRule`, `replaceSync` — call original, then fan-out `CSSInsertEvent` / `CSSDeleteEvent` / `CSSReplaceEvent`
+
+Note on uninstall: sheet-level patches (`insertRule`, `deleteRule`, `replaceSync`) on individual
+`CSSStyleSheet` instances are **not reversed** on `uninstallRecording()`. Reversing them would
+break other references to the same sheet objects. Instead they remain in place but become silent
+no-ops because every fan-out checks `if (d.active)` — once all dispatchers are removed, no events
+are emitted. Only the `Document.prototype.adoptedStyleSheets` descriptor (installed at the
+prototype level) is explicitly restored via `Object.defineProperty`.
 
 `wrapDocumentStyleSheets()` — called once at `installRecording`:
 - Iterates `document.styleSheets`
 - Wraps each via `wrapCSSStyleSheet` inside a try/catch (cross-origin sheets throw; emit warn log, skip)
 
+`wrapExistingAdoptedSheets()` — called once at `installRecording`, before installing the proxy:
+- Reads `document.adoptedStyleSheets` (the pre-proxy value)
+- Calls `wrapCSSStyleSheet` on each existing sheet
+- Ensures sheets set before `installRecording()` are captured (double-wrap guard prevents re-wrapping
+  when the proxy fires for subsequent setter calls)
+
 `Document.prototype.adoptedStyleSheets` proxy:
-- Captures previous descriptor (`get`/`set`)
-- New `set` wraps each sheet, fans out `recordAdoptedStyleSheets`, calls through to `prevSetter`
-- `configurable: true` so it can be restored at `uninstallRecording`
+- Captures previous descriptor (`get`/`set`) with `Object.getOwnPropertyDescriptor`
+- New `set` calls `wrapCSSStyleSheet` on each sheet, calls through to `prevSetter`
+- `configurable: true` so the descriptor can be restored by `Object.defineProperty` at `uninstallRecording`
 
 `handleSheetAdded(node)` — called from `DOMObserver` via `queueMicrotask`:
 - If `node instanceof HTMLStyleElement || (node instanceof HTMLLinkElement && node.rel === 'stylesheet')`
@@ -262,27 +286,44 @@ export function uninstallRecording(): void
 ```
 
 `installRecording` order (per §11.1 startup sequence):
-1. Install `DOMObserver` (start observing mutations)
-2. Install `CSSObserver` (proxy `adoptedStyleSheets`, walk `document.styleSheets`)
+1. Install `CSSObserver`:
+   a. Wrap pre-existing `document.adoptedStyleSheets` entries (`wrapExistingAdoptedSheets`)
+   b. Install `Document.prototype.adoptedStyleSheets` proxy
+   c. Walk and wrap `document.styleSheets` (`wrapDocumentStyleSheets`)
+2. Install `DOMObserver` (wired with `onSheetAdded` callback to `CSSObserver.handleSheetAdded`)
 3. Install `EventCapturer` (register listeners + monkey-patches)
 
 `uninstallRecording` order (reverse):
-1. Uninstall `EventCapturer` (remove listeners, restore patches)
-2. Uninstall `CSSObserver` (restore `adoptedStyleSheets` descriptor, undo insertRule/deleteRule patches where feasible)
-3. Disconnect `DOMObserver`
+1. Uninstall `EventCapturer` — remove all `addEventListener` listeners (`document` + `window`);
+   restore `history.pushState` and `history.replaceState` to their captured `prev*` values
+2. Disconnect `DOMObserver` (`observer.disconnect()`)
+3. Restore `CSSObserver` — call `Object.defineProperty(Document.prototype, 'adoptedStyleSheets', prevDescriptor)`
+   to undo the prototype-level proxy; sheet-level patches are left in place (permanently silent via `d.active` gate)
 
 ### Dispatcher Extension (`src/dispatcher.ts`)
 
-Add to the `Dispatcher` class:
+`globalDispatchers` is already exported. No change needed there.
+
+Add `record` to the `Dispatcher` interface and to `createDispatcher`:
 ```typescript
-record(event: RecordingEvent): void {
-  // Stub: Phase 1.3 replaces with binary encode → writeSlot
-  // For now: no-op (events flow through but are not persisted)
+export interface Dispatcher {
+  active: boolean;
+  record(event: RecordingEvent): void;
+}
+
+export function createDispatcher(): Dispatcher {
+  const dispatcher: Dispatcher = {
+    active: true,
+    record(_event: RecordingEvent): void {
+      // Stub: Phase 1.3 replaces with main-thread binary encode → writeSlot / mcBuffer.writeEvent
+    },
+  };
+  globalDispatchers.add(dispatcher);
+  return dispatcher;
 }
 ```
 
-Export `globalDispatchers` set (currently module-private) so recording modules can import it.
-Each recording module does:
+Each recording module fans out using the already-exported set:
 ```typescript
 import { globalDispatchers } from '../dispatcher.js';
 // ...
@@ -291,39 +332,68 @@ for (const d of globalDispatchers) {
 }
 ```
 
+**Multi-recorder note**: Listeners are installed per-recorder. If two recorders are both active
+with `captureEventsAt: 'both'`, each installs its own set of listeners on `document` and `window`.
+Each DOM event fires once and triggers both listener sets — one for each recorder's dispatcher.
+This is correct: each recorder gets an independent stream of events. It does mean the same DOM
+event appears twice across dispatchers, once per active recorder, which is the intended behavior.
+
 ### Integration with `recorder.ts`
 
-Add to the `start()` sequence (after worker ready):
+**`start()`** — call `installRecording(cfg)` immediately after `state = 'recording'` (currently
+line 207) and before `startPromise = null`. Recording must not begin before the state machine
+confirms we are in the `recording` state, to avoid emitting events into an idle dispatcher.
+
 ```typescript
-installRecording(cfg);
+assertTransition(state, 'recording');
+state = 'recording';
+installRecording(cfg);       // ← insert here
+startPromise = null;
 ```
 
-Add to `stop()` and `discard()` teardown (before state transition):
+**`stop()`** — call `uninstallRecording()` immediately alongside `removeDispatcher(dispatcher)`,
+in the synchronous preamble before the async body begins (currently after `assertTransition` but
+before `state = 'stopping'`). This matches DESIGN.md §2.4 step 1: "Set dispatcher.active = false
+(synchronous — proxies and observers become no-ops)."
+
 ```typescript
-uninstallRecording();
+assertTransition(state, 'stopping');
+heartbeatMonitor?.stop();
+uninstallRecording();                    // ← insert here, before state changes
+dispatcher && removeDispatcher(dispatcher);
+state = 'stopping';
+```
+
+**`discard()`** — same pattern, in the synchronous preamble alongside `removeDispatcher`:
+
+```typescript
+heartbeatMonitor?.stop();
+uninstallRecording();                    // ← insert here
+dispatcher && removeDispatcher(dispatcher);
+state = 'discarding';
 ```
 
 ---
 
-## Config Fields Required
+## Config Fields Used by Phase 1.2
 
-Phase 1.1 config already has the `eventQueue` and `worker` fields. Phase 1.2 requires:
+All fields needed by the recording layer already exist in `SessionRecorderConfig` from Phase 1.1.
+**No changes to `config/types.ts` or `config/defaults.ts` are required.**
 
-```typescript
-interface SessionRecorderConfig {
-  // existing fields...
-  blockSelectors: string[];           // CSS selectors for blocked elements; default []
-  privacy: {
-    captureClipboardContent: boolean; // default false
-    captureDragContent: boolean;      // default false
-    redactUrlParams: string[];        // params to redact; default ['token', 'access_token', 'api_key']
-    captureEventsAt: 'document' | 'window' | 'both'; // default 'both'
-  };
-}
-```
+The recording modules read these fields:
 
-These are added to `src/config/types.ts` and `src/config/defaults.ts`. No new validation rules
-needed (all are boolean flags or string arrays — any value is valid).
+| Field | Location in resolved config | Default |
+|-------|-----------------------------|---------|
+| `blockSelectors` | `cfg.privacy.blockSelectors` | `[]` |
+| `captureClipboardContent` | `cfg.privacy.captureClipboardContent` | `false` |
+| `captureDragContent` | `cfg.privacy.captureDragContent` | `false` |
+| `redactUrlParams` | `cfg.privacy.redactUrlParams` | `['token', 'api_key', 'apikey', 'session', 'code', 'state', 'signin', 'auth']` |
+| `captureEventsAt` | `cfg.captureEventsAt` | `'both'` |
+
+Note: `captureEventsAt` is a **top-level** field on `SessionRecorderConfig`, not nested under
+`privacy`. Implementation code references `cfg.captureEventsAt`, not `cfg.privacy.captureEventsAt`.
+
+No new validation rules needed — all fields are boolean flags or string arrays.
 
 ---
 
@@ -331,15 +401,20 @@ needed (all are boolean flags or string arrays — any value is valid).
 
 ### Environment Split
 
+`vite.config.ts` stays unchanged (global `environment: 'node'`). The project uses Vitest 1.6,
+which does not support `environmentMatchGlobs`. Instead, each recording test file declares its
+own environment via a docblock pragma:
+
 ```typescript
-// vite.config.ts — per-file environment override
-test: {
-  environmentMatchGlobs: [
-    ['test/recording/**', 'jsdom'],
-  ],
-  environment: 'node',  // default for all other tests
-}
+// @vitest-environment jsdom
+
+import { describe, it, expect } from 'vitest';
+// ...
 ```
+
+This pragma must be the **first line** of each file under `test/recording/`. It is supported in
+Vitest 1.x with `pool: 'forks'` (already configured). Existing transport and worker tests remain
+on the node environment with no changes.
 
 ### Mock Dispatcher
 
@@ -414,6 +489,17 @@ afterEach(() => { globalDispatchers.delete(dispatcher); uninstallRecording(); })
 
 ---
 
-## What `processSlot` Does in Phase 1.2
+## Main-Thread vs Worker Boundary in Phase 1.2
 
-`processSlot` in `recorder.ts` remains a stub — it receives `RecordingEvent` objects via `d.record(event)` and currently discards them. Phase 1.3 replaces this with binary encoding and a `writeSlot` call into the SAB ring buffer. The typed union ensures the Phase 1.3 encoder has a well-defined input contract from day one.
+**`processSlot`** is a `SlotProcessor` function defined in `src/worker/read-loop.ts` and used
+inside the Worker. It is not on the main thread and is not part of this phase.
+
+**`Dispatcher.record(event)`** is the main-thread integration seam. It is a stub no-op in
+Phase 1.2 — events flow through the dispatcher fan-out and are discarded. Phase 1.3 replaces the
+stub with a main-thread binary encoder that serializes the `RecordingEvent` into a `Uint8Array`
+slot and calls `writeSlot()` (SAB) or `mcBuffer.writeEvent()` (MC), feeding the Worker's
+existing `readLoop → processSlot` pipeline.
+
+The typed `RecordingEvent` union ensures Phase 1.3 has a well-defined input contract from day one,
+and that TypeScript will catch any shape mismatch between what the recording layer produces and
+what the encoder expects.
