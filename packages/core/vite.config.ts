@@ -10,6 +10,6 @@ export default defineConfig({
   test: {
     environment: 'node',
     pool: 'forks',
-    exclude: ['test/tier2/**', 'node_modules/**'],
+    exclude: ['test/tier2/**', 'test/recording/**', 'node_modules/**'],
   },
 });
