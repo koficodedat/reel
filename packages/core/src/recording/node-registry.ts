@@ -14,7 +14,77 @@ export class NodeRegistry {
 
 export const nodeRegistry = new NodeRegistry();
 
-export function sanitizeAttribute(_name: string, _value: string): { name: string; value: string } | null { return null; }
-export function sanitizeSvgTree(_svg: Element): void {}
-export function sanitizeNode(_node: Element, _blockSelectors: string[]): Element | null { return _node; }
-export function serializeFormState(_node: Element): FormState | null { return null; }
+const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction']);
+
+export function sanitizeAttribute(name: string, value: string): { name: string; value: string } | null {
+  if (/^on[a-z]+$/i.test(name)) return null;
+  if (URL_ATTRS.has(name.toLowerCase())) {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed.startsWith('javascript:') || trimmed.startsWith('data:text/html')) return null;
+  }
+  return { name, value };
+}
+
+export function sanitizeSvgTree(svg: Element): void {
+  svg.querySelectorAll('script').forEach(s => s.parentNode?.removeChild(s));
+  svg.querySelectorAll('*').forEach(el => {
+    for (const attrName of ['href', 'xlink:href']) {
+      const val = el.getAttribute(attrName);
+      if (val && val.trim().toLowerCase().startsWith('javascript:')) {
+        el.setAttribute(attrName, '#');
+      }
+    }
+  });
+}
+
+export function sanitizeNode(node: Element, blockSelectors: string[]): Element | null {
+  const tag = node.tagName.toLowerCase();
+
+  for (const sel of blockSelectors) {
+    try {
+      if (node.matches(sel)) {
+        const rect = node.getBoundingClientRect();
+        const ph = document.createElement('div');
+        ph.setAttribute('data-sr-blocked', '');
+        ph.setAttribute('data-sr-original-tag', tag);
+        ph.setAttribute('style',
+          `background:#eee; width:${Math.round(rect.width)}px; height:${Math.round(rect.height)}px;`);
+        return ph;
+      }
+    } catch { /* invalid selector — skip */ }
+  }
+
+  if (tag === 'script' || tag === 'noscript') {
+    const ph = document.createElement('span');
+    ph.setAttribute('data-sr-placeholder', 'script');
+    return ph;
+  }
+
+  if (tag === 'meta' && node.getAttribute('http-equiv')?.toLowerCase() === 'refresh') {
+    return null;
+  }
+
+  if (tag === 'svg') {
+    sanitizeSvgTree(node);
+    return node;
+  }
+
+  for (const attr of Array.from(node.attributes)) {
+    if (sanitizeAttribute(attr.name, attr.value) === null) {
+      node.removeAttribute(attr.name);
+    }
+  }
+  return node;
+}
+
+export function serializeFormState(node: Element): FormState | null {
+  const tag = node.tagName.toLowerCase();
+  if (tag === 'input') {
+    const input = node as HTMLInputElement;
+    if (input.type === 'checkbox' || input.type === 'radio') return { liveChecked: input.checked };
+    return { liveValue: input.value };
+  }
+  if (tag === 'textarea') return { liveValue: (node as HTMLTextAreaElement).value };
+  if (tag === 'select') return { liveSelectedIndex: (node as HTMLSelectElement).selectedIndex };
+  return null;
+}
