@@ -25,7 +25,7 @@ describe('takeSnapshot — basic element tree', () => {
     expect(event.node.tagName).toBe('div');
     expect(event.node.attributes).toMatchObject({ id: 'root' });
     expect(event.node.childNodes).toHaveLength(1);
-    expect(event.node.childNodes![0].tagName).toBe('p');
+    expect(event.node.childNodes![0]!.tagName).toBe('p');
   });
 });
 
@@ -39,7 +39,7 @@ describe('takeSnapshot — text nodes', () => {
     const event = takeSnapshot(root, []);
 
     expect(event.node.childNodes).toHaveLength(1);
-    const text = event.node.childNodes![0];
+    const text = event.node.childNodes![0]!;
     expect(text.nodeType).toBe(3);
     expect(text.textContent).toBe('hello');
   });
@@ -52,9 +52,9 @@ describe('takeSnapshot — text nodes', () => {
 
     const event = takeSnapshot(root, []);
 
-    const pNode = event.node.childNodes![0];
+    const pNode = event.node.childNodes![0]!;
     expect(pNode.childNodes).toHaveLength(1);
-    expect(pNode.childNodes![0].textContent).toBe('visible');
+    expect(pNode.childNodes![0]!.textContent).toBe('visible');
   });
 
   it('skips text nodes inside <script>', () => {
@@ -67,7 +67,7 @@ describe('takeSnapshot — text nodes', () => {
 
     // script element is replaced with a blocked placeholder that has no children
     expect(event.node.childNodes).toHaveLength(1);
-    const placeholder = event.node.childNodes![0];
+    const placeholder = event.node.childNodes![0]!;
     expect(placeholder.blocked).toBe(true);
     expect(placeholder.childNodes).toBeUndefined();
   });
@@ -83,7 +83,7 @@ describe('takeSnapshot — text nodes', () => {
     const styleNode = event.node.childNodes?.find(n => n.tagName === 'style');
     expect(styleNode).toBeDefined();
     expect(styleNode!.childNodes).toHaveLength(1);
-    expect(styleNode!.childNodes![0].textContent).toBe('.a { color: red }');
+    expect(styleNode!.childNodes![0]!.textContent).toBe('.a { color: red }');
   });
 });
 
@@ -100,7 +100,7 @@ describe('takeSnapshot — sanitization', () => {
     const event = takeSnapshot(root, ['.secret']);
 
     expect(event.node.childNodes).toHaveLength(1);
-    const placeholder = event.node.childNodes![0];
+    const placeholder = event.node.childNodes![0]!;
     expect(placeholder.blocked).toBe(true);
     expect(placeholder.childNodes).toBeUndefined();
   });
@@ -126,7 +126,7 @@ describe('takeSnapshot — sanitization', () => {
     const event = takeSnapshot(root, []);
 
     expect(event.node.childNodes).toHaveLength(1);
-    const placeholder = event.node.childNodes![0];
+    const placeholder = event.node.childNodes![0]!;
     expect(placeholder.tagName).toBe('span');
     expect(placeholder.blocked).toBe(true);
     expect(placeholder.childNodes).toBeUndefined();
@@ -141,7 +141,7 @@ describe('takeSnapshot — sanitization', () => {
     const event = takeSnapshot(root, []);
 
     expect(event.node.childNodes).toHaveLength(1);
-    const placeholder = event.node.childNodes![0];
+    const placeholder = event.node.childNodes![0]!;
     expect(placeholder.tagName).toBe('span');
     expect(placeholder.blocked).toBe(true);
     expect(placeholder.childNodes).toBeUndefined();
@@ -160,7 +160,7 @@ describe('takeSnapshot — form state', () => {
 
     const event = takeSnapshot(root, []);
 
-    expect(event.node.childNodes![0].formState?.liveValue).toBe('hello');
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('hello');
   });
 
   it('captures liveChecked for checkbox', () => {
@@ -172,7 +172,7 @@ describe('takeSnapshot — form state', () => {
 
     const event = takeSnapshot(root, []);
 
-    expect(event.node.childNodes![0].formState?.liveChecked).toBe(true);
+    expect(event.node.childNodes![0]!.formState?.liveChecked).toBe(true);
   });
 
   it('captures liveSelectedIndex for select', () => {
@@ -185,7 +185,7 @@ describe('takeSnapshot — form state', () => {
 
     const event = takeSnapshot(root, []);
 
-    expect(event.node.childNodes![0].formState?.liveSelectedIndex).toBe(1);
+    expect(event.node.childNodes![0]!.formState?.liveSelectedIndex).toBe(1);
   });
 });
 
@@ -199,7 +199,7 @@ describe('takeSnapshot — nodeId consistency', () => {
 
     const event = takeSnapshot(root, []);
 
-    const childNode = event.node.childNodes![0];
+    const childNode = event.node.childNodes![0]!;
     expect(childNode.nodeId).toBe(nodeRegistry.getId(child));
   });
 
@@ -210,7 +210,7 @@ describe('takeSnapshot — nodeId consistency', () => {
 
     const event = takeSnapshot(root, []);
 
-    const placeholder = event.node.childNodes![0];
+    const placeholder = event.node.childNodes![0]!;
     expect(placeholder.nodeId).toBe(nodeRegistry.getId(script));
   });
 });
