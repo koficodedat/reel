@@ -1,0 +1,103 @@
+// test/config.test.ts
+import { describe, it, expect } from 'vitest';
+import { resolveConfig } from '../src/config/resolve.js';
+import { RecorderError } from '../src/errors.js';
+
+function getConfigError(fn: () => unknown): RecorderError {
+  try { fn(); } catch (e) { return e as RecorderError; }
+  throw new Error('expected throw');
+}
+
+describe('config validation', () => {
+  it('throws invalid-config when heartbeatTimeoutMs < heartbeatIntervalMs * 2', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ worker: { heartbeatIntervalMs: 1000, heartbeatTimeoutMs: 1999 } }),
+    );
+    expect(err).toBeInstanceOf(RecorderError);
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('worker.heartbeatTimeoutMs');
+  });
+
+  it('throws invalid-config when provided strategy has no worker or factory', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ worker: { strategy: 'provided' } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('worker');
+  });
+
+  it('throws invalid-config when external strategy has no url', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ worker: { strategy: 'external' } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('worker.url');
+  });
+
+  it('throws invalid-config when remote storage has no endpoint', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ storage: { type: 'remote' } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('storage.remote.endpoint');
+  });
+
+  it('throws invalid-config when slotSizeBytes < 32', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ eventQueue: { slotSizeBytes: 31 } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('eventQueue.slotSizeBytes');
+  });
+
+  it('throws invalid-config when capacity is not a power of 2', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ eventQueue: { capacity: 100 } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('eventQueue.capacity');
+  });
+});
+
+describe('resolveConfig — defaults and merging', () => {
+  it('resolveConfig({}) returns all base defaults', () => {
+    const cfg = resolveConfig({});
+    expect(cfg.mode).toBe('standard');
+    expect(cfg.worker.heartbeatIntervalMs).toBe(1000);
+    expect(cfg.eventQueue.capacity).toBe(8192);
+    expect(cfg.canvas.enabled).toBe(true);
+  });
+
+  it('mode: lightweight disables canvas', () => {
+    const cfg = resolveConfig({ mode: 'lightweight' });
+    expect(cfg.canvas.enabled).toBe(false);
+    expect(cfg.canvas.webgl).toBe(false);
+  });
+
+  it('user override wins over mode preset', () => {
+    const cfg = resolveConfig({ mode: 'standard', canvas: { enabled: false } });
+    expect(cfg.canvas.enabled).toBe(false);
+  });
+
+  it('deep merge preserves unspecified nested fields', () => {
+    const cfg = resolveConfig({ worker: { heartbeatIntervalMs: 2000 } });
+    expect(cfg.worker.heartbeatIntervalMs).toBe(2000);
+    expect(cfg.worker.heartbeatTimeoutMs).toBe(5000);
+    expect(cfg.worker.strategy).toBe('inline-blob');
+  });
+
+  it('deepMerge skips undefined source values, preserving defaults', () => {
+    const cfg = resolveConfig({ worker: { heartbeatTimeoutMs: undefined } });
+    expect(cfg.worker.heartbeatTimeoutMs).toBe(5000);
+  });
+
+  it('mode: debug sets logLevel to debug', () => {
+    const cfg = resolveConfig({ mode: 'debug' });
+    expect(cfg.logLevel).toBe('debug');
+  });
+
+  it('user logLevel wins over debug preset', () => {
+    const cfg = resolveConfig({ mode: 'debug', logLevel: 'warn' });
+    expect(cfg.logLevel).toBe('warn');
+  });
+});

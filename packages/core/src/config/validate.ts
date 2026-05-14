@@ -1,0 +1,49 @@
+import type { SessionRecorderConfig } from './types.js';
+import { RecorderError } from '../errors.js';
+
+export function validateConfig(config: SessionRecorderConfig): void {
+  const w = config.worker;
+
+  if (w.heartbeatTimeoutMs < w.heartbeatIntervalMs * 2) {
+    throw new RecorderError('invalid-config', {
+      field: 'worker.heartbeatTimeoutMs',
+      reason: 'Must be >= heartbeatIntervalMs * 2 to fire after first heartbeat',
+    });
+  }
+
+  if (w.strategy === 'provided' && !w.worker && !w.factory) {
+    throw new RecorderError('invalid-config', {
+      field: 'worker',
+      reason: 'provided strategy requires worker or factory',
+    });
+  }
+
+  if (w.strategy === 'external' && !w.url) {
+    throw new RecorderError('invalid-config', {
+      field: 'worker.url',
+      reason: 'external strategy requires url',
+    });
+  }
+
+  if (config.storage.type === 'remote' && !config.storage.remote?.endpoint) {
+    throw new RecorderError('invalid-config', {
+      field: 'storage.remote.endpoint',
+      reason: 'required when storage.type is remote',
+    });
+  }
+
+  if (config.eventQueue.slotSizeBytes < 32) {
+    throw new RecorderError('invalid-config', {
+      field: 'eventQueue.slotSizeBytes',
+      reason: 'Must be >= 32 (8-byte slot header + payload)',
+    });
+  }
+
+  const cap = config.eventQueue.capacity;
+  if (cap <= 0 || (cap & (cap - 1)) !== 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'eventQueue.capacity',
+      reason: 'Must be a power of 2 for ring-buffer wraparound: (tail + 1) % capacity',
+    });
+  }
+}
