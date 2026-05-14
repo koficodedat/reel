@@ -58,13 +58,13 @@ transitions, and slab allocation to be in place before any real events flow.
 
 | File | Changes |
 |------|---------|
-| `src/recorder.ts` | Signature changes to `createRecorder(config: SessionRecorderConfigInput = {})`. Call `isSSR()` first — return `NoOpRecorder` immediately if true. Then call `resolveConfig(input)` — config errors throw synchronously at construction time, before any Worker or SAB is created. Wire `assertTransition`, `startPromise`, ready timeout, full stop sequence, `discard()`, `totalEvents` counter (incremented each time `writeEvent` returns `true`, read by `getStats()`) |
+| `src/recorder.ts` | Signature changes to `createRecorder(config: SessionRecorderConfigInput = {})`. Call `isSSR()` first — return `NoOpRecorder` immediately if true. Then call `resolveConfig(input)` — config errors throw synchronously at construction time, before any Worker or SAB is created. Wire `assertTransition`, `startPromise`, `stopPromise`, `discardPromise` (all three needed for idempotent concurrent call handling), ready timeout, full stop sequence, `discard()`, `totalEvents` counter (incremented each time `writeEvent` returns `true`, read by `getStats()`) |
 | `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
 | `src/worker/worker.ts` | `InitMessage` gains `sab2: SharedArrayBuffer`; create slab views; pass to `readLoop` |
 | `src/worker/read-loop.ts` | Gains `slabHeader` + `slabData` params; dereferences slab-backed slots before calling `processSlot` |
 | `src/worker/serializer.ts` | No signature change — `processSlot` stays `(buf: Uint8Array) => Promise<unknown>`; slab dereferencing is handled upstream in `readLoop` |
 | `src/transport/sab-constants.ts` | No changes — all slot-format constants (`FLAGS_OFFSET`, `PAYLOAD_MAX`, `FLAG_IS_SLAB_PTR`, `FLAG_RETARGETED`) and slab constants already present from prototype; verify values |
-| `src/index.ts` | Export new public types |
+| `src/index.ts` | Export: `createRecorder`, `Recorder`, `RecorderState`, `RecorderStats`, `RecorderError`, `RecorderErrorCode`, `SessionRecorderConfigInput`, `SessionRecorderConfig`, `Ts`, `At`, `Ms`, `ts`, `at`, `ms` |
 
 ---
 
@@ -323,7 +323,7 @@ All 6 violations from DESIGN.md §3. Each throws `RecorderError('invalid-config'
 | `strategy === 'external'` without `url` | `worker.url` | Required field missing |
 | `storage.type === 'remote'` without `storage.remote.endpoint` | `storage.remote.endpoint` | Required field missing |
 | `eventQueue.slotSizeBytes < 32` | `eventQueue.slotSizeBytes` | Must hold 8-byte header + payload |
-| `eventQueue.capacity` not a power of 2 | `eventQueue.capacity` | Required for bitmask modulo |
+| `eventQueue.capacity` not a power of 2 | `eventQueue.capacity` | Required for ring-buffer wraparound: `(tail + 1) % capacity` |
 
 **Note on `slotSizeBytes` for Phase 1.1:** `eventQueue.slotSizeBytes` is validated but not wired into
 the SAB machinery in this phase — `writeSlot`, `readLoop`, and `createSABViews` continue to use the
@@ -543,6 +543,7 @@ export function writeSlot(
   header: Int32Array,
   slots: Uint8Array,
   data: Uint8Array,
+  capacity: number,       // kept — needed for (tail + 1) % capacity ring-buffer wraparound
   slabHeader: Int32Array,
   slabData: Uint8Array,
   onOverflow: SessionRecorderConfig['eventQueue']['onOverflow'],
@@ -557,6 +558,10 @@ Overflow check: read `payloadLen = data[PAYLOAD_LEN_OFFSET] | (data[PAYLOAD_LEN_
 If `payloadLen > PAYLOAD_MAX` (248), the payload doesn't fit inline — spill to slab:
 
 1. Call `allocSlab(slabHeader, payloadLen)`. On `null`, apply `onOverflow` policy, return `false`.
+   **Phase 1.1 `onOverflow` policy behavior:** All three values (`drop-newest`, `drop-oldest`,
+   `warn-and-continue`) act identically — return `false` and drop the event. The distinction
+   between policies is implemented in Phase 1.2 when `drop-oldest` eviction and `warn-and-continue`
+   logging are wired to the dispatcher and log layer.
 2. Copy payload bytes: `slabData.set(data.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLen), slabOffset)`.
 3. Write the slab-backed slot into the ring buffer:
    - `slots[slotOffset + EVENT_TYPE_OFFSET]` = `data[EVENT_TYPE_OFFSET]` (unchanged)
@@ -746,11 +751,12 @@ Implements the full `Recorder` interface above. All methods resolve or return wi
 
 ### Existing tests stay green
 All 32 prototype Tier 1 and 6 Tier 2 tests pass. Exception: any prototype test that calls
-`writeSlot` directly must be updated to the new 6-parameter signature
-`(header, slots, data, slabHeader, slabData, onOverflow)` — the old 4-parameter form
-`(header, slots, data, capacity)` is replaced. Similarly, every call site in `recorder.ts`
-(the `writeEvent` method) must be updated to pass `slabHeader`, `slabData`, and
-`config.eventQueue.onOverflow` in place of `capacity`.
+`writeSlot` directly must be updated to the new 7-parameter signature
+`(header, slots, data, capacity, slabHeader, slabData, onOverflow)` — `capacity` is kept in
+its original 4th position; `slabHeader`, `slabData`, and `onOverflow` are appended as three
+new trailing parameters. Similarly, every call site in `recorder.ts` (the `writeEvent` method)
+must pass `slabHeader`, `slabData`, and `config.eventQueue.onOverflow` as the three new
+trailing arguments after `capacity`.
 
 ---
 
