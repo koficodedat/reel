@@ -1,0 +1,227 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { createRecorder } from '../src/recorder.js';
+import { RecorderError } from '../src/errors.js';
+
+// Mock Worker that tracks calls and lets tests control message dispatch.
+function makeReadyWorker() {
+  const w = {
+    terminate: vi.fn(),
+    onerror: null as ((e: ErrorEvent) => void) | null,
+    onmessage: null as ((e: MessageEvent) => void) | null,
+    postMessage: vi.fn(),
+    dispatchReady() {
+      this.onmessage?.({ data: { type: 'ready' } } as MessageEvent);
+    },
+    dispatchStopped() {
+      this.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent);
+    },
+  };
+  return w;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('recorder — hardened', () => {
+  it('ready timeout: start() rejects with worker-init-timeout; worker.terminate() called', async () => {
+    vi.useFakeTimers();
+    const w = {
+      terminate: vi.fn(),
+      onerror: null as any,
+      onmessage: null as any,
+      postMessage: vi.fn(),
+    };
+
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker, readyTimeoutMs: 100 },
+    });
+
+    const startP = recorder.start();
+    await vi.advanceTimersByTimeAsync(101);
+
+    let err: unknown;
+    try { await startP; } catch (e) { err = e; }
+
+    expect(err).toBeInstanceOf(RecorderError);
+    expect((err as RecorderError).code).toBe('worker-init-timeout');
+    expect(w.terminate).toHaveBeenCalledOnce();
+    expect(recorder.getState()).toBe('stopped');
+  });
+
+  it('start() concurrent calls while starting return same promise', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const p1 = recorder.start();
+    const p2 = recorder.start(); // still in 'starting'
+    expect(p1).toBe(p2);
+
+    w.dispatchReady();
+    await p1;
+    expect(recorder.getState()).toBe('recording');
+  });
+
+  it('stop() concurrent calls return same promise', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const p1 = recorder.stop();
+    const p2 = recorder.stop();
+    expect(p1).toBe(p2);
+
+    w.dispatchStopped();
+    await p1;
+    expect(recorder.getState()).toBe('stopped');
+  });
+
+  it('stop() during starting throws invalid-transition', async () => {
+    vi.useFakeTimers();
+    const w = {
+      terminate: vi.fn(),
+      onerror: null as any,
+      onmessage: null as any,
+      postMessage: vi.fn(),
+    };
+
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker, readyTimeoutMs: 50 },
+    });
+
+    const startP = recorder.start(); // state = 'starting'
+
+    let caughtErr: unknown;
+    try { recorder.stop(); } catch (e) { caughtErr = e; }
+
+    expect(caughtErr).toBeInstanceOf(RecorderError);
+    expect((caughtErr as RecorderError).code).toBe('invalid-transition');
+
+    // clean up: let ready timeout fire
+    await vi.advanceTimersByTimeAsync(51);
+    try { await startP; } catch { /* expected */ }
+  });
+
+  it('discard() from stopping throws invalid-transition', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const stopP = recorder.stop(); // state = 'stopping' synchronously
+
+    let caughtErr: unknown;
+    try { recorder.discard(); } catch (e) { caughtErr = e; }
+
+    expect(caughtErr).toBeInstanceOf(RecorderError);
+    expect((caughtErr as RecorderError).code).toBe('invalid-transition');
+
+    w.dispatchStopped();
+    await stopP;
+  });
+
+  it('discard() from recording terminates immediately and emits discarded', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const events: string[] = [];
+    recorder.on('discarded', () => events.push('discarded'));
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    await recorder.discard();
+
+    expect(w.terminate).toHaveBeenCalledOnce();
+    expect(recorder.getState()).toBe('discarded');
+    expect(events).toEqual(['discarded']);
+  });
+
+  it('addMetadata() throws invalid-state after stop()', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+
+    let caughtErr: unknown;
+    try { recorder.addMetadata('key', 'val'); } catch (e) { caughtErr = e; }
+
+    expect(caughtErr).toBeInstanceOf(RecorderError);
+    expect((caughtErr as RecorderError).code).toBe('invalid-state');
+  });
+
+  it('start() after stopped throws recorder-terminated', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+
+    let caughtErr: unknown;
+    try { await recorder.start(); } catch (e) { caughtErr = e; }
+
+    expect(caughtErr).toBeInstanceOf(RecorderError);
+    expect((caughtErr as RecorderError).code).toBe('recorder-terminated');
+  });
+
+  it('stop() when already stopped returns fresh Promise.resolve()', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+
+    // Calling stop() again on a stopped recorder should resolve without throw
+    await expect(recorder.stop()).resolves.toBeUndefined();
+  });
+
+  it('discard() when already discarded returns fresh Promise.resolve()', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+
+    await recorder.discard();
+    await expect(recorder.discard()).resolves.toBeUndefined();
+  });
+});
