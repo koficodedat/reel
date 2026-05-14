@@ -61,7 +61,7 @@ transitions, and slab allocation to be in place before any real events flow.
 | `src/recorder.ts` | Wire `resolveConfig`, `assertTransition`, ready timeout, full stop sequence, `discard()` |
 | `src/transport/sab.ts` | `writeSlot` — oversized payload path writes to slab, sets `FLAG_IS_SLAB_PTR` |
 | `src/worker/serializer.ts` | `processSlot` — check `FLAG_IS_SLAB_PTR`, read from slab region if set |
-| `src/transport/sab-constants.ts` | Add `SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY` |
+| `src/transport/sab-constants.ts` | No changes — slab constants (`SLAB_WRITE_PTR`, `SLAB_READ_PTR`, `SLAB_HEADER_BYTE_SIZE`, `SLAB_CAPACITY`) already present from prototype |
 | `src/index.ts` | Export new public types |
 
 ---
@@ -74,9 +74,14 @@ Full `SessionRecorderConfig` — every field present, no optionals. Mirrors DESI
 Callers pass `DeepPartial<SessionRecorderConfig>` to `createRecorder()`.
 
 ```typescript
-export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
-};
+// Arrays replaced wholesale. RegExp, Worker, and functions not recursed into.
+export type DeepPartial<T> = T extends Array<any>
+  ? T
+  : T extends RegExp | Worker | ((...args: any[]) => any)
+  ? T
+  : T extends object
+  ? { [K in keyof T]?: DeepPartial<T[K]> }
+  : T;
 
 export interface SessionRecorderConfig {
   mode: 'lightweight' | 'standard' | 'full' | 'debug';
@@ -258,9 +263,10 @@ export function resolveConfig(partial: DeepPartial<SessionRecorderConfig>): Sess
 }
 ```
 
-`deepMerge(target, source)` — plain recursive merge: for each key in `source`, if both values are
-plain objects recurse; otherwise `source` value wins. Arrays are replaced wholesale (not
-concatenated). Does not mutate either argument.
+`deepMerge(target, source)` — private recursive helper defined in `resolve.ts` (not an external
+library). For each key in `source`: if both values are plain objects, recurse; otherwise `source`
+value wins. Arrays, RegExp, Worker, and functions are replaced wholesale, not merged. Does not
+mutate either argument.
 
 ### Validation (`src/config/validate.ts`)
 
@@ -330,8 +336,11 @@ export class RecorderError extends Error {
 ### Behavioral Rules
 
 **`start()`**
-- State must be `idle`; throws `RecorderError('recorder-terminated')` if `stopped` or `discarded`
-- Concurrent calls while `starting`: return same in-flight promise
+- State must be `idle`; throws `RecorderError('recorder-terminated')` if `stopped` or `discarded`.
+  Implementation checks terminal states BEFORE calling `assertTransition` to produce the
+  specific `recorder-terminated` code rather than the generic `invalid-transition`.
+- Concurrent calls while `starting`: return same in-flight promise (check `this.state === 'starting'`
+  before calling `assertTransition`, not after)
 - Spawns Worker, starts `readyTimeoutMs` timer
 - On ready timeout: `worker.terminate()`, transition `starting → stopped`, reject with
   `RecorderError('worker-init-timeout', { recoverable: false })`
@@ -347,6 +356,7 @@ export class RecorderError extends Error {
 - Transition `recording → stopping → stopped`
 
 **`discard()`**
+- From `idle` or `starting`: throws `RecorderError('invalid-transition')` — only valid from `recording`
 - If `discarding` or `discarded`: return same in-flight promise (idempotent)
 - Sets `dispatcher.active = false`
 - `worker.terminate()` immediately (no drain)
@@ -461,7 +471,8 @@ no SAB, no DOM access.
 
 ### NoOpRecorder
 
-Implements full `Recorder` interface. All methods resolve without throwing:
+Implements the full `Recorder` interface — return types must match `src/recorder.ts` exactly.
+All methods resolve without throwing:
 
 - `start()` → resolves with `{ id: 'noop', startAt: at(0) }`
 - `stop()` → resolves with `{ id: 'noop', durationMs: ms(0), totalBytes: 0 }`
@@ -505,7 +516,7 @@ Implements full `Recorder` interface. All methods resolve without throwing:
 
 **`test/timestamps.test.ts`**
 - `ts(100)` produces a value equal to `100` at runtime
-- TypeScript compile-time errors verified via `expect-type` for wrong-brand assignments
+- TypeScript compile-time errors verified via Vitest's built-in `expectTypeOf` for wrong-brand assignments
 
 **`test/no-op-recorder.test.ts`**
 - All `NoOpRecorder` methods resolve without throwing
