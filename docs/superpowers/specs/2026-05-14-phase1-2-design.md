@@ -15,13 +15,13 @@ The recording layer is fully testable in isolation without the SAB/Worker pipeli
 ## Scope
 
 **In scope:**
-- `NodeRegistry` — lazy `WeakMap<Node, number>` ID assignment with `getId`, `has`
-- `sanitizeNode` + `sanitizeAttribute` — integrated with every mutation and node-add
+- `NodeRegistry` — module-level singleton `WeakMap<Node, number>` shared across all recorders; `getId`, `has`
+- `sanitizeNode` + `sanitizeAttribute` + `sanitizeSvgTree` — integrated with every mutation and node-add; SVG strips `<script>` and `xlink:href javascript:`
 - `blockSelectors` placeholder substitution (placeholder node ID preserved, children not walked)
 - `serializeFormState` — defined (`liveValue`, `liveChecked`, `liveSelectedIndex`) but not called until Phase 1.3 when checkpoints are written
 - `DOMObserver` — `MutationObserver` on `document.documentElement` with full options per §4.1
 - `EventCapturer` — all 11 event categories, `composedPath()[0]` correction, `captureEventsAt: 'both'`,
-  SPA nav monkey-patch (`pushState`/`replaceState`/`popstate`), URL redaction, clipboard/drag opt-in
+  SPA nav monkey-patches (`pushState`/`replaceState`) + `popstate` listener, URL redaction, clipboard/drag opt-in
 - `CSSObserver` — both stylesheet paths:
   - `Document.prototype.adoptedStyleSheets` proxy with `configurable: true` + chaining
   - `document.styleSheets` walk at start (`wrapDocumentStyleSheets`)
@@ -132,6 +132,10 @@ export interface SerializedNode {
 
 ### `NodeRegistry` (`src/recording/node-registry.ts`)
 
+`NodeRegistry` is a **module-level singleton** — one instance shared across all active recorders on
+the page. This means two recorders always use the same node IDs for the same DOM nodes, which is
+correct: IDs identify DOM node identity, not recorder identity. There is no per-recorder registry.
+
 ```typescript
 export class NodeRegistry {
   private map = new WeakMap<Node, number>();
@@ -144,15 +148,49 @@ export class NodeRegistry {
 
   has(node: Node): boolean { return this.map.has(node); }
 }
+
+export const nodeRegistry = new NodeRegistry(); // module-level singleton
 ```
+
+WeakMap semantics: if a node is GC'd its ID is reclaimed. If a new node later occupies the same
+visual position in the DOM, it is a different object and gets a new ID. This is correct for replay.
 
 Sanitization functions live in this module (pure functions, no class state):
 
 ```typescript
-export function sanitizeNode(node: Element, blockSelectors: string[]): Element | null { ... }
-export function sanitizeAttribute(name: string, value: string): { name: string; value: string } | null { ... }
-export function serializeFormState(node: Element): FormState | null { ... }
+export function sanitizeNode(node: Element, blockSelectors: string[]): Element | null
+export function sanitizeAttribute(name: string, value: string): { name: string; value: string } | null
+export function sanitizeSvgTree(svg: Element): void
+export function serializeFormState(node: Element): FormState | null
 ```
+
+**`sanitizeNode` return value semantics** — three distinct cases that the caller must handle:
+
+| Return value | Meaning | Caller action |
+|---|---|---|
+| `null` | Drop node entirely | Do not emit any event for this node |
+| Same object as input | Node sanitized in-place (attributes stripped/modified) | Serialize the original node |
+| Different object | Replacement placeholder element | Serialize the placeholder; assign it the same nodeId via `nodeRegistry.getId(originalNode)` |
+
+```typescript
+// Calling pattern in DOMObserver.handleNodeAdded:
+const sanitized = sanitizeNode(addedNode, blockSelectors);
+if (sanitized === null) return;          // drop
+const nodeId = nodeRegistry.getId(addedNode); // always key on original node
+const serialized = serializeElement(sanitized, nodeRegistry);
+emit({ type: 'node-added', nodeId, parentId, nextSiblingId, serialized });
+```
+
+`sanitizeNode` behavior by node type:
+- `<script>`, `<noscript>` → return new placeholder `<span data-sr-placeholder="script" />`
+- `<meta http-equiv="refresh">` → return `null`
+- `<svg>` and descendants → call `sanitizeSvgTree(node)` in-place, return original node
+- Element matching any `blockSelector` → return new `data-sr-blocked` placeholder
+- All other elements → strip/neutralize attributes via `sanitizeAttribute`, return original node
+
+`sanitizeSvgTree(svg)`:
+- Recursively remove any `<script>` descendant
+- For any attribute with `xlink:href` or `href` containing `javascript:`, replace with `#`
 
 `blockSelectors` placeholder shape:
 ```html
@@ -160,8 +198,8 @@ export function serializeFormState(node: Element): FormState | null { ... }
      style="background:#eee; width:{width}px; height:{height}px;"
      data-sr-original-tag="{tagName}" />
 ```
-Width/height are read from `element.getBoundingClientRect()` at serialization time (integer pixels).
-The placeholder gets a node ID via `nodeRegistry.getId(originalNode)`. Children are not walked.
+Width/height from `element.getBoundingClientRect()` at serialization time (integer pixels).
+The original node's ID is preserved via `nodeRegistry.getId(originalNode)`. Children are not walked.
 
 `sanitizeAttribute` drops:
 - Any attribute matching `/^on[a-z]+$/i` (event handlers)
@@ -234,8 +272,28 @@ prototype level) is explicitly restored via `Object.defineProperty`.
 - `configurable: true` so the descriptor can be restored by `Object.defineProperty` at `uninstallRecording`
 
 `handleSheetAdded(node)` — called from `DOMObserver` via `queueMicrotask`:
-- If `node instanceof HTMLStyleElement || (node instanceof HTMLLinkElement && node.rel === 'stylesheet')`
-- If `node.sheet` exists after microtask, call `wrapCSSStyleSheet(node.sheet)`
+
+```typescript
+function handleSheetAdded(node: HTMLStyleElement | HTMLLinkElement): void {
+  if (node.sheet) {
+    wrapCSSStyleSheet(node.sheet);
+    return;
+  }
+  // <link> sheets populate only after the network fetch completes — which is
+  // always after the microtask. Fall back to the load event.
+  if (node instanceof HTMLLinkElement) {
+    node.addEventListener('load', () => {
+      if (node.sheet) wrapCSSStyleSheet(node.sheet);
+    }, { once: true });
+  }
+  // <style> elements always have .sheet populated synchronously after parse,
+  // so no load-event fallback is needed for them.
+}
+```
+
+If `uninstallRecording()` fires while a `load` listener is pending, the listener will still fire
+but `wrapCSSStyleSheet` is harmless: the double-wrap guard short-circuits immediately, and any
+fan-out is gated by `d.active` (which will be false for all removed dispatchers).
 
 ### `EventCapturer` (`src/recording/event-capturer.ts`)
 
@@ -249,19 +307,42 @@ Registers listeners on both `document` and `window` (when `captureEventsAt: 'bot
 | `keydown`, `keyup` | doc + win | `e.key` only, no value |
 | `input`, `change` | doc + win | `(target as HTMLInputElement).value` |
 | `focusin`, `focusout` | doc + win | |
-| `scroll` | doc + win | throttled (16ms / rAF gate) |
+| `scroll` | doc + win | timestamp-gated (see below) |
 | `resize` | win only | viewport dimensions |
 | `visibilitychange` | doc only | `document.hidden` |
 | `selectionchange` | doc only | `window.getSelection()?.toString()` |
 | `paste`, `copy`, `cut` | doc + win | `captureClipboardContent` opt-in |
 | `dragstart`, `drop` | doc + win | `captureDragContent` opt-in |
+| `popstate` | win only | `method: 'pop'`; plain listener, not a patch |
 
 All with `{ capture: true }` to catch events before host `stopImmediatePropagation`.
 
-**SPA navigation patches** (`configurable: true`, chaining):
+**Scroll throttle** — timestamp gate using `performance.now()`. No `requestAnimationFrame`
+(JSDOM has no rAF, and rAF would not be mockable with Vitest fake timers):
+
+```typescript
+let lastScrollTs = 0;
+function handleScroll(e: Event): void {
+  const now = performance.now();
+  if (now - lastScrollTs < 16) return;
+  lastScrollTs = now;
+  const target = e.target as Element;
+  for (const d of globalDispatchers) {
+    if (d.active) d.record({ type: 'scroll', targetNodeId: nodeRegistry.getId(target),
+                              x: target.scrollLeft, y: target.scrollTop, ts: now });
+  }
+}
+```
+
+Under Vitest fake timers, `performance.now()` is controlled by `vi.setSystemTime()`, so tests
+can advance time to trigger or suppress throttled events.
+
+**SPA navigation patches** — monkey-patches on `history` (`configurable: true`, chaining):
 - `history.pushState` → `NavigationEvent_` with `method: 'push'`
 - `history.replaceState` → `method: 'replace'`
-- `window.addEventListener('popstate', ...)` → `method: 'pop'`
+
+`popstate` is a normal DOM event (plain `window.addEventListener` in the event table above),
+not a monkey-patch. `uninstall()` removes it via `removeEventListener` like any other listener.
 
 **URL redaction** (`redactUrl(url, config.privacy.redactUrlParams)`):
 ```typescript
@@ -280,25 +361,72 @@ function redactUrl(url: string, params: string[]): string {
 
 ### Recording Coordinator (`src/recording/index.ts`)
 
+Per DESIGN.md §2.6.1: global patches install **once per page** and fan out to all active
+dispatchers. The coordinator tracks a reference count so the last `uninstallRecording()` call
+actually disconnects observers; earlier calls are no-ops. This is the correct multi-recorder model.
+
 ```typescript
 export function installRecording(config: SessionRecorderConfig): void
 export function uninstallRecording(): void
 ```
 
-`installRecording` order (per §11.1 startup sequence):
-1. Install `CSSObserver`:
-   a. Wrap pre-existing `document.adoptedStyleSheets` entries (`wrapExistingAdoptedSheets`)
-   b. Install `Document.prototype.adoptedStyleSheets` proxy
-   c. Walk and wrap `document.styleSheets` (`wrapDocumentStyleSheets`)
-2. Install `DOMObserver` (wired with `onSheetAdded` callback to `CSSObserver.handleSheetAdded`)
-3. Install `EventCapturer` (register listeners + monkey-patches)
+Both functions are idempotent and safe to call in any order. `installRecording` has a built-in
+SSR guard: `if (typeof document === 'undefined') return;` — so calling it from a non-browser
+context (e.g., test code in Node.js) is a no-op.
 
-`uninstallRecording` order (reverse):
-1. Uninstall `EventCapturer` — remove all `addEventListener` listeners (`document` + `window`);
-   restore `history.pushState` and `history.replaceState` to their captured `prev*` values
-2. Disconnect `DOMObserver` (`observer.disconnect()`)
-3. Restore `CSSObserver` — call `Object.defineProperty(Document.prototype, 'adoptedStyleSheets', prevDescriptor)`
-   to undo the prototype-level proxy; sheet-level patches are left in place (permanently silent via `d.active` gate)
+**Module-level state inside `src/recording/index.ts`:**
+```typescript
+let refCount = 0;
+let cssObserver: CSSObserver | null = null;
+let domObserver: DOMObserver | null = null;
+let eventCapturer: EventCapturer | null = null;
+```
+
+`installRecording` logic:
+```typescript
+export function installRecording(config: SessionRecorderConfig): void {
+  if (typeof document === 'undefined') return; // SSR guard
+  refCount++;
+  if (refCount > 1) return; // patches already installed by a prior recorder
+
+  cssObserver = new CSSObserver();
+  domObserver = new DOMObserver((node) => cssObserver!.handleSheetAdded(node));
+  eventCapturer = new EventCapturer(config);
+
+  // Install order:
+  cssObserver.install();   // 1a. wrap pre-existing adoptedStyleSheets
+                           // 1b. install adoptedStyleSheets proxy
+                           // 1c. walk document.styleSheets
+  domObserver.install();   // 2. start MutationObserver
+  eventCapturer.install(); // 3. register listeners + pushState/replaceState patches
+}
+```
+
+`uninstallRecording` logic:
+```typescript
+export function uninstallRecording(): void {
+  if (refCount <= 0) return; // idempotent — safe to call before install
+  refCount--;
+  if (refCount > 0) return; // other recorders still active; leave patches installed
+
+  eventCapturer?.uninstall(); // 1. remove listeners, restore pushState/replaceState
+  domObserver?.disconnect();  // 2. observer.disconnect()
+  cssObserver?.restore();     // 3. restore adoptedStyleSheets descriptor
+  cssObserver = null; domObserver = null; eventCapturer = null;
+}
+```
+
+**Config for global patches**: the first `installRecording` call's config is used for the
+shared patches (e.g., `captureEventsAt`, `blockSelectors`). If two recorders have different
+configs, only the first caller's config takes effect. Reconciling per-recorder config divergence
+is a Phase 2+ concern; for Phase 1.2 there is always one recorder at a time.
+
+**Crash recovery**: the recording layer (MutationObserver, event listeners, CSS proxies) survives
+a worker crash. There is no need to call `installRecording` after a successful respawn — the main-
+thread observers continue running throughout. Events captured during the crash window reach
+`d.record()` which is a stub no-op in Phase 1.2; they are effectively lost, which is acceptable
+(DESIGN.md calls this a "recorder-event-gap"). The `dispatcher.active` flag remains `true` during
+respawn and only becomes `false` on terminal failure (`maxRespawns` exhausted), which is correct.
 
 ### Dispatcher Extension (`src/dispatcher.ts`)
 
@@ -332,46 +460,50 @@ for (const d of globalDispatchers) {
 }
 ```
 
-**Multi-recorder note**: Listeners are installed per-recorder. If two recorders are both active
-with `captureEventsAt: 'both'`, each installs its own set of listeners on `document` and `window`.
-Each DOM event fires once and triggers both listener sets — one for each recorder's dispatcher.
-This is correct: each recorder gets an independent stream of events. It does mean the same DOM
-event appears twice across dispatchers, once per active recorder, which is the intended behavior.
+**Multi-recorder note**: Patches are global. If two recorders are both active, a single
+MutationObserver and a single set of event listeners fan out to both dispatchers through
+`globalDispatchers`. Each DOM event fires once and one fan-out loop delivers it to all active
+dispatchers. This is the correct model per DESIGN.md §2.6.1 — no duplication, no double-wrapping.
 
 ### Integration with `recorder.ts`
 
-**`start()`** — call `installRecording(cfg)` immediately after `state = 'recording'` (currently
-line 207) and before `startPromise = null`. Recording must not begin before the state machine
-confirms we are in the `recording` state, to avoid emitting events into an idle dispatcher.
+**`start()`** — call `installRecording(cfg)` immediately after `state = 'recording'` (line 207)
+and before `startPromise = null`. Patches must not install before the state machine confirms we
+are recording, to avoid events flowing into an idle dispatcher.
 
 ```typescript
 assertTransition(state, 'recording');
 state = 'recording';
-installRecording(cfg);       // ← insert here
+installRecording(cfg);   // ← insert here; SSR guard inside; idempotent if called again
 startPromise = null;
 ```
 
-**`stop()`** — call `uninstallRecording()` immediately alongside `removeDispatcher(dispatcher)`,
-in the synchronous preamble before the async body begins (currently after `assertTransition` but
-before `state = 'stopping'`). This matches DESIGN.md §2.4 step 1: "Set dispatcher.active = false
-(synchronous — proxies and observers become no-ops)."
+**`stop()`** — call `uninstallRecording()` in the synchronous preamble, alongside
+`removeDispatcher`, before the async body begins. This matches DESIGN.md §2.4 step 1:
+"Set dispatcher.active = false (synchronous — proxies and observers become no-ops)."
+With reference counting, this only actually disconnects observers when the last recorder stops.
 
 ```typescript
 assertTransition(state, 'stopping');
 heartbeatMonitor?.stop();
-uninstallRecording();                    // ← insert here, before state changes
+uninstallRecording();                        // ← insert here
 dispatcher && removeDispatcher(dispatcher);
 state = 'stopping';
 ```
 
-**`discard()`** — same pattern, in the synchronous preamble alongside `removeDispatcher`:
+**`discard()`** — same pattern:
 
 ```typescript
 heartbeatMonitor?.stop();
-uninstallRecording();                    // ← insert here
+uninstallRecording();                        // ← insert here
 dispatcher && removeDispatcher(dispatcher);
 state = 'discarding';
 ```
+
+**Crash recovery** — `handleCrash` does NOT call `installRecording` or `uninstallRecording`.
+The recording layer survives worker crashes on the main thread; observers keep running, the
+existing dispatcher stays active, and events continue reaching `d.record()`. Only terminal
+failure (`maxRespawns` exhausted) calls `removeDispatcher`, which silences all fan-out.
 
 ---
 
@@ -422,58 +554,87 @@ Recording tests use a mock that collects events:
 ```typescript
 function makeMockDispatcher(): { dispatcher: Dispatcher; events: RecordingEvent[] } {
   const events: RecordingEvent[] = [];
-  const dispatcher = {
-    active: true,
-    record: (e: RecordingEvent) => events.push(e),
-  } as unknown as Dispatcher;
+  const dispatcher: Dispatcher = { active: true, record: (e) => events.push(e) };
   return { dispatcher, events };
 }
 ```
 
-`globalDispatchers` is populated/cleared in test setup/teardown:
+Standard test setup/teardown — each test gets a fresh dispatcher and a clean recording state:
 ```typescript
-beforeEach(() => { globalDispatchers.add(dispatcher); });
-afterEach(() => { globalDispatchers.delete(dispatcher); uninstallRecording(); });
+let dispatcher: Dispatcher;
+let events: RecordingEvent[];
+
+beforeEach(() => {
+  ({ dispatcher, events } = makeMockDispatcher());
+  globalDispatchers.add(dispatcher);
+  installRecording(defaultConfig);
+});
+afterEach(() => {
+  uninstallRecording();
+  globalDispatchers.delete(dispatcher);
+});
 ```
+
+Because `installRecording` is reference-counted, the `beforeEach/afterEach` pair above produces
+exactly one install and one uninstall per test — no leaks, no leftover patches.
 
 ### Key Test Scenarios
 
-**NodeRegistry:**
-- `getId` assigns sequential IDs; same node returns same ID
-- `has` returns false before `getId`, true after
-- `sanitizeAttribute` drops `onclick`, `onmouseover`; neutralizes `javascript:href`; passes clean attrs
-- `sanitizeNode` replaces `<script>` with placeholder; drops `<meta http-equiv="refresh">`
-- `blockSelectors`: element matching selector gets placeholder with preserved node ID; children not serialized
+**NodeRegistry (`test/recording/node-registry.test.ts`):**
+- `getId` assigns sequential IDs; same node returns same ID on repeated calls
+- `has` returns `false` before first `getId`, `true` after
+- `sanitizeAttribute`: drops `onclick`, `onmouseover`; neutralizes `javascript:href` and `data:text/html:src`; passes clean attrs unchanged
+- `sanitizeNode` — three return paths:
+  - `<script>` → returns a new placeholder element (not null, not the original)
+  - `<meta http-equiv="refresh">` → returns `null`
+  - `<div class="blocked">` with matching blockSelector → returns new `data-sr-blocked` placeholder; original node ID preserved
+  - `<div>` with clean attrs → returns same object; `onclick` attribute removed in-place
+- `sanitizeSvgTree`: strips `<script>` descendants; neutralizes `xlink:href javascript:` attributes
+- `serializeFormState`: returns `liveValue` for input; `liveChecked` for checkbox; `liveSelectedIndex` for select; `null` for div
 
-**DOMObserver:**
-- Node added → `node-added` event with correct `nodeId`, `parentId`
+**DOMObserver (`test/recording/dom-observer.test.ts`):**
+- Node added → `node-added` event with correct `nodeId`, `parentId`, `nextSiblingId`
 - Node removed → `node-removed` with correct `nodeId`
-- Attribute change → `attr-change`; sanitized attrs filter through; `on*` attrs not emitted
-- `characterData` in `<script>` or `<style>` — not emitted
-- `<style>` node added triggers CSS observer microtask
+- Attribute change passes through `sanitizeAttribute`; `on*` attributes produce no event (null return = drop)
+- `characterData` change in `<script>` or `<style>` → not emitted
+- `characterData` change in regular text node → `char-data` emitted
+- `<style>` element added → `onSheetAdded` callback fires after microtask (use `await Promise.resolve()`)
+- `<link rel="stylesheet">` added with `sheet === null` → `load` listener registered; fires on load event; `wrapCSSStyleSheet` called
 
-**CSSObserver:**
-- `adoptedStyleSheets` setter — wraps each sheet, emits record
+**CSSObserver (`test/recording/css-observer.test.ts`):**
+- Pre-existing sheets in `document.adoptedStyleSheets` at install time → wrapped immediately (`wrapExistingAdoptedSheets`)
+- `adoptedStyleSheets` setter → new sheets wrapped, `css-insert` not emitted (wrapping is not an event; subsequent `insertRule` is)
 - `insertRule` on adopted sheet → `css-insert` event
-- `deleteRule` → `css-delete`
-- `replaceSync` → `css-replace`
-- Double-wrap guard: same sheet wrapped via both `adoptedStyleSheets` and `document.styleSheets` — not doubled
-- Cross-origin sheet in `document.styleSheets` walk — caught, warn logged, skipped
-- Dynamic `<style>` added via MutationObserver → sheet wrapped after microtask
+- `deleteRule` → `css-delete`; `replaceSync` → `css-replace`
+- Double-wrap guard: same sheet wrapped via both `adoptedStyleSheets` AND `document.styleSheets` → only wrapped once; `insertRule` fires one event, not two
+- Cross-origin sheet in `document.styleSheets` walk → caught silently (error logged), skipped, no crash
+- Dynamic `<style>` added → sheet wrapped after `await Promise.resolve()`
+- After `uninstallRecording`: assigning `document.adoptedStyleSheets = [sheet]` produces NO event (descriptor restored); subsequent `insertRule` also produces no event (`d.active` gate)
 
-**EventCapturer:**
-- `pointerdown` on `document` → `pointer` event with `composedPath()[0]` as target
-- `keydown` → `key` captured, no value
-- `input` → value captured
-- `scroll` throttled — multiple rapid scrolls produce bounded events
-- `paste` with `captureClipboardContent: false` → content `'<elided>'`
-- `paste` with `captureClipboardContent: true` → actual content
-- `pushState` → `navigation` event with `method: 'push'`, URL redacted for configured params
-- `uninstall` removes all listeners, restores patches
+**EventCapturer (`test/recording/event-capturer.test.ts`):**
+- `pointerdown` → `pointer` event; `composedPath()[0]` used as target node
+- `keydown` → `key` field captured; no `.value` field
+- `input` → `.value` captured
+- `focusin` / `focusout` → `focus` events with correct `kind`
+- `scroll`: fire 3 scroll events within 16ms → only first emitted; advance `performance.now()` past 16ms → next fires
+- `resize` on window → `resize` event with `width`/`height`
+- `visibilitychange` → `visibility` event with `hidden: true/false`
+- `selectionchange` → `selection` event with selected text
+- `popstate` → `navigation` event with `method: 'pop'`
+- `paste` with `captureClipboardContent: false` → `content: '<elided>'`
+- `paste` with `captureClipboardContent: true` → actual clipboard text
+- `pushState(...)` → `navigation` event with `method: 'push'`; URL redacted for configured params (`?token=` → `?token=[REDACTED]`)
+- `replaceState(...)` → `method: 'replace'`
+- `captureEventsAt: 'document'` → listeners on `document` only; synthetic event dispatched on `window` is not captured
+- After `uninstall()`: `pushState` calls original; no events emitted; all listeners removed
 
-**Coordinator:**
-- `installRecording` then `uninstallRecording` — no leaked listeners or patches
-- Dispatcher `active: false` → no events emitted
+**Coordinator (`test/recording/recording-coordinator.test.ts`):**
+- Single install/uninstall cycle: after uninstall, no `node-added` events from mutations
+- Reference counting: two `installRecording` calls → first `uninstallRecording` still records; second uninstall removes patches
+- `installRecording` called in Node.js (SSR): no-op, no crash
+- `uninstallRecording` before `installRecording`: no-op, no crash (idempotent)
+- Two recorders active simultaneously: mutations fan out to both dispatchers; one stops → remaining recorder still receives events
+- Dispatcher `active: false` → DOM mutations produce no `node-added` events even while observer is connected
 
 ---
 
@@ -483,7 +644,7 @@ afterEach(() => { globalDispatchers.delete(dispatcher); uninstallRecording(); })
 |-----------|----------|
 | Invalid `blockSelector` CSS | Per-selector try/catch in `element.matches()`; bad selector skipped, warn logged |
 | Cross-origin stylesheet | try/catch in `wrapDocumentStyleSheets`; sheet skipped, warn log emitted |
-| `document.documentElement` null (SSR) | `installRecording` is a no-op; `NoOpRecorder` handles SSR guard at recorder level |
+| SSR / Node.js context | `createRecorder` returns `NoOpRecorder` before `installRecording` is ever called; `installRecording` also guards with `typeof document === 'undefined'` so direct calls are safe |
 | Dispatcher inactive during crash recovery | `if (d.active)` check suppresses all event fan-out naturally |
 | `uninstallRecording` called before `installRecording` | No-op; idempotent |
 
