@@ -1,7 +1,7 @@
 import { nodeRegistry, sanitizeNode, serializeFormState, serializeAttributes } from './node-registry.js';
 import type { FullSnapshotEvent, SerializedNode } from './events.js';
 
-function serializeNode(node: Node, blockSelectors: string[]): SerializedNode | null {
+function serializeNode(node: Node, blockSelectors: string[], maskInputs: boolean, maskSelectors: string[]): SerializedNode | null {
   if (node.nodeType === Node.ELEMENT_NODE) {
     const el = node as Element;
     const sanitized = sanitizeNode(el, blockSelectors);
@@ -25,7 +25,7 @@ function serializeNode(node: Node, blockSelectors: string[]): SerializedNode | n
     // Original node (sanitized in place): recurse into its children.
     const childNodes: SerializedNode[] = [];
     for (const child of Array.from(el.childNodes)) {
-      const serialized = serializeNode(child, blockSelectors);
+      const serialized = serializeNode(child, blockSelectors, maskInputs, maskSelectors);
       if (serialized !== null) childNodes.push(serialized);
     }
 
@@ -37,7 +37,7 @@ function serializeNode(node: Node, blockSelectors: string[]): SerializedNode | n
       nodeId,
     };
 
-    const formState = serializeFormState(el);
+    const formState = serializeFormState(el, maskInputs, maskSelectors);
     if (formState !== null) result.formState = formState;
 
     return result;
@@ -56,8 +56,13 @@ function serializeNode(node: Node, blockSelectors: string[]): SerializedNode | n
   return null; // comment, processing instruction, doctype, etc.
 }
 
-export function takeSnapshot(root: Element, blockSelectors: string[]): FullSnapshotEvent {
-  const node = serializeNode(root, blockSelectors)!;
+export function takeSnapshot(
+  root: Element,
+  blockSelectors: string[],
+  maskInputs = false,
+  maskSelectors: string[] = [],
+): FullSnapshotEvent {
+  const node = serializeNode(root, blockSelectors, maskInputs, maskSelectors)!;
 
   const adoptedSheets: string[] = [];
   try {

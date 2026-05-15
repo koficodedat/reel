@@ -264,3 +264,92 @@ describe('takeSnapshot — viewport and scroll', () => {
     expect(Number.isFinite(event.viewportHeight)).toBe(true);
   });
 });
+
+// ─── Form state masking ───────────────────────────────────────────────────────
+
+describe('takeSnapshot — form state masking', () => {
+  it('masks text input liveValue to *** when maskInputs: true', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'secret';
+    root.appendChild(input);
+
+    const event = takeSnapshot(root, [], true, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+
+  it('does not mask text input liveValue when maskInputs: false (default)', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'visible';
+    root.appendChild(input);
+
+    const event = takeSnapshot(root, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('visible');
+  });
+
+  it('always masks password input liveValue regardless of maskInputs', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.value = 'hunter2';
+    root.appendChild(input);
+
+    const event = takeSnapshot(root, [], false, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+
+  it('masks liveValue for element matching maskSelectors even when maskInputs: false', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'hidden';
+    input.setAttribute('data-private', '');
+    root.appendChild(input);
+
+    const event = takeSnapshot(root, [], false, ['[data-private]']);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+
+  it('does not mask liveChecked for checkbox when maskInputs: true', () => {
+    const root = document.createElement('div');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = true;
+    root.appendChild(cb);
+
+    const event = takeSnapshot(root, [], true, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveChecked).toBe(true);
+  });
+
+  it('does not mask liveSelectedIndex for select when maskInputs: true', () => {
+    const root = document.createElement('div');
+    const select = document.createElement('select');
+    select.appendChild(document.createElement('option'));
+    select.appendChild(document.createElement('option'));
+    select.selectedIndex = 1;
+    root.appendChild(select);
+
+    const event = takeSnapshot(root, [], true, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveSelectedIndex).toBe(1);
+  });
+
+  it('masks textarea liveValue when maskInputs: true', () => {
+    const root = document.createElement('div');
+    const ta = document.createElement('textarea');
+    ta.value = 'private note';
+    root.appendChild(ta);
+
+    const event = takeSnapshot(root, [], true, []);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+});

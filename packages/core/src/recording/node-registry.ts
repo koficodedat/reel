@@ -79,14 +79,22 @@ export function sanitizeNode(node: Element, blockSelectors: string[]): Element |
   return node;
 }
 
-export function serializeFormState(node: Element): FormState | null {
+function shouldMaskValue(el: Element, maskInputs: boolean, maskSelectors: string[]): boolean {
+  if (el instanceof HTMLInputElement && el.type === 'password') return true;
+  if (maskSelectors.some(sel => { try { return el.matches(sel); } catch { return false; } })) return true;
+  return maskInputs && !(el instanceof HTMLSelectElement);
+}
+
+export function serializeFormState(node: Element, maskInputs = false, maskSelectors: string[] = []): FormState | null {
   const tag = node.tagName.toLowerCase();
   if (tag === 'input') {
     const input = node as HTMLInputElement;
     if (input.type === 'checkbox' || input.type === 'radio') return { liveChecked: input.checked };
-    return { liveValue: input.value };
+    return { liveValue: shouldMaskValue(input, maskInputs, maskSelectors) ? '***' : input.value };
   }
-  if (tag === 'textarea') return { liveValue: (node as HTMLTextAreaElement).value };
+  if (tag === 'textarea') {
+    return { liveValue: shouldMaskValue(node, maskInputs, maskSelectors) ? '***' : (node as HTMLTextAreaElement).value };
+  }
   if (tag === 'select') return { liveSelectedIndex: (node as HTMLSelectElement).selectedIndex };
   return null;
 }

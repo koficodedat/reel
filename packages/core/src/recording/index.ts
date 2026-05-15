@@ -19,7 +19,12 @@ export function installRecording(config: SessionRecorderConfig): void {
   // Snapshot before any observer installs: DOM walk pre-populates node registry,
   // so all subsequent mutation events reference already-known IDs.
   try {
-    emit(takeSnapshot(document.documentElement, config.privacy.blockSelectors));
+    emit(takeSnapshot(
+      document.documentElement,
+      config.privacy.blockSelectors,
+      config.privacy.maskInputs,
+      config.privacy.maskSelectors,
+    ));
   } catch { /* snapshot failed — observers still install to capture mutations */ }
 
   // Fire-and-forget: parallel fetch of all <link rel="stylesheet"> hrefs.
