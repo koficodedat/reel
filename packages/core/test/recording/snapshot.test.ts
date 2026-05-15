@@ -342,6 +342,19 @@ describe('takeSnapshot — form state masking', () => {
     expect(event.node.childNodes![0]!.formState?.liveSelectedIndex).toBe(1);
   });
 
+  it('ignores invalid CSS selectors in maskSelectors and still applies valid ones', () => {
+    const root = document.createElement('div');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'hidden';
+    input.setAttribute('data-private', '');
+    root.appendChild(input);
+
+    const event = takeSnapshot(root, [], false, [':bogus(', '[data-private]']);
+
+    expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+
   it('masks textarea liveValue when maskInputs: true', () => {
     const root = document.createElement('div');
     const ta = document.createElement('textarea');

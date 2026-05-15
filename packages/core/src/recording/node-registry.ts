@@ -1,4 +1,5 @@
 import type { FormState } from './events.js';
+import { shouldMaskValue } from './privacy-utils.js';
 
 export class NodeRegistry {
   private map = new WeakMap<Node, number>();
@@ -77,12 +78,6 @@ export function sanitizeNode(node: Element, blockSelectors: string[]): Element |
     else if (result.value !== attr.value) node.setAttribute(attr.name, result.value);
   }
   return node;
-}
-
-function shouldMaskValue(el: Element, maskInputs: boolean, maskSelectors: string[]): boolean {
-  if (el instanceof HTMLInputElement && el.type === 'password') return true;
-  if (maskSelectors.some(sel => { try { return el.matches(sel); } catch { return false; } })) return true;
-  return maskInputs && !(el instanceof HTMLSelectElement);
 }
 
 export function serializeFormState(node: Element, maskInputs = false, maskSelectors: string[] = []): FormState | null {

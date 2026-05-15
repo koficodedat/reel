@@ -80,6 +80,15 @@ describe('EventCapturer — focus events', () => {
 });
 
 describe('EventCapturer — scroll throttle', () => {
+  it('always emits the first scroll event (lastScrollTs starts at -Infinity)', () => {
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    div.dispatchEvent(new Event('scroll', { bubbles: false }));
+    expect(events.filter(e => e.type === 'scroll')).toHaveLength(1);
+    nowSpy.mockRestore();
+  });
+
   it('emits first scroll and throttles subsequent within 16ms', () => {
     const nowSpy = vi.spyOn(performance, 'now');
     nowSpy.mockReturnValueOnce(100).mockReturnValueOnce(110).mockReturnValueOnce(120);
@@ -317,6 +326,23 @@ describe('EventCapturer — maskInputs', () => {
     if (ev?.type === 'input') expect(ev.value).toBe('***');
   });
 
+  it('ignores invalid CSS selectors in maskSelectors and still applies valid ones', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { maskSelectors: [':bogus(', '[data-sensitive]'] } }));
+    capturer.install();
+    events.length = 0;
+
+    const input = document.createElement('input');
+    input.setAttribute('data-sensitive', '');
+    input.value = 'hidden';
+    document.body.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('***');
+  });
+
   it('does not mask select value when maskInputs: true', () => {
     capturer.uninstall();
     capturer = new EventCapturer(resolveConfig({ privacy: { maskInputs: true } }));
@@ -393,6 +419,19 @@ describe('EventCapturer — drag events', () => {
     }
   });
 
+  it('emits drag drop event with <elided> content when captureDragContent: false (default)', () => {
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    div.dispatchEvent(new DragEvent('drop', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'drag' && (e as { kind: string }).kind === 'drop');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'drag') {
+      expect(ev.kind).toBe('drop');
+      expect(ev.content).toBe('<elided>');
+    }
+  });
+
   it('captures drag text when captureDragContent: true', () => {
     capturer.uninstall();
     capturer = new EventCapturer(resolveConfig({ privacy: { captureDragContent: true } }));
@@ -420,10 +459,14 @@ describe('EventCapturer — captureEventsAt: both', () => {
   });
 
   it('captures propagating events (pointer) when captureEventsAt: both', () => {
+    // 'both' routes propagating listeners to window (same as 'window'); this test confirms
+    // they are not accidentally dropped when the mode is explicitly set to 'both'.
     const div = document.createElement('div');
     document.body.appendChild(div);
     div.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
-    expect(events.some(e => e.type === 'pointer')).toBe(true);
+    const ev = events.find(e => e.type === 'pointer');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'pointer') expect(ev.kind).toBe('pointerdown');
   });
 
   it('captures window-only events (resize) when captureEventsAt: both', () => {

@@ -1,5 +1,6 @@
 import { nodeRegistry } from './node-registry.js';
 import { emit } from './emit.js';
+import { shouldMaskValue } from './privacy-utils.js';
 import type { SessionRecorderConfig } from '../config/types.js';
 
 function redactUrl(url: string, params: string[], pattern?: RegExp): string {
@@ -9,9 +10,10 @@ function redactUrl(url: string, params: string[], pattern?: RegExp): string {
       if (u.searchParams.has(p)) u.searchParams.set(p, '[REDACTED]');
     }
     if (pattern) {
+      const p = new RegExp(pattern.source, pattern.flags);
       for (const key of Array.from(u.searchParams.keys())) {
-        pattern.lastIndex = 0;
-        if (pattern.test(key)) u.searchParams.set(key, '[REDACTED]');
+        p.lastIndex = 0;
+        if (p.test(key)) u.searchParams.set(key, '[REDACTED]');
       }
     }
     return u.toString();
@@ -22,13 +24,13 @@ export class EventCapturer {
   private listeners: Array<{ target: EventTarget; type: string; handler: EventListener }> = [];
   private prevPushState: typeof history.pushState | null = null;
   private prevReplaceState: typeof history.replaceState | null = null;
-  private lastScrollTs = -Infinity;
+  private lastScrollTs = -Infinity; // -Infinity ensures first scroll always emits (∞ elapsed)
 
   constructor(private config: SessionRecorderConfig) {}
 
   install(): void {
     const { captureEventsAt } = this.config;
-    // propagating events: 'document' → document, 'window'/'both' → window
+    // 'both' and 'window' both use window for propagating events; doc-only/win-only listeners handle the rest
     const prop: EventTarget = captureEventsAt === 'document' ? document : window;
 
     this.on(prop, 'pointerdown',  this.handlePointer);
@@ -109,18 +111,10 @@ export class EventCapturer {
     emit({ type: 'keyboard', kind: ke.type as 'keydown' | 'keyup', key: ke.key, ts: ke.timeStamp });
   };
 
-  private isMasked(target: Element): boolean {
-    if (target instanceof HTMLInputElement && target.type === 'password') return true;
-    if (this.config.privacy.maskSelectors.some(sel => {
-      try { return target.matches(sel); } catch { return false; }
-    })) return true;
-    return this.config.privacy.maskInputs && !(target instanceof HTMLSelectElement);
-  }
-
   private handleInput = (e: Event): void => {
     const target = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!target) return;
-    const value = this.isMasked(target) ? '***' : (target.value ?? '');
+    const value = shouldMaskValue(target, this.config.privacy.maskInputs, this.config.privacy.maskSelectors) ? '***' : (target.value ?? '');
     emit({ type: 'input', targetNodeId: nodeRegistry.getId(target), value, ts: (e as InputEvent).timeStamp });
   };
 
