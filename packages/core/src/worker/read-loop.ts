@@ -1,4 +1,4 @@
-import { HEAD, TAIL, STOP, SLOT_SIZE, FLAGS_OFFSET, PAYLOAD_OFFSET, FLAG_IS_SLAB_PTR } from '../transport/sab-constants.js';
+import { HEAD, TAIL, STOP, SLOT_SIZE, FLAGS_OFFSET, PAYLOAD_LEN_OFFSET, PAYLOAD_OFFSET, FLAG_IS_SLAB_PTR } from '../transport/sab-constants.js';
 import { freeSlab } from '../transport/slab.js';
 import { writeHeartbeat } from './heartbeat.js';
 
@@ -50,7 +50,9 @@ async function dereferenceAndProcess(
     freeSlab(slabHeader, size);
     await processSlot(payload);
   } else {
-    await processSlot(slotBuf);
+    const payloadLen = new DataView(slotBuf.buffer, slotBuf.byteOffset)
+      .getUint16(PAYLOAD_LEN_OFFSET, true);
+    await processSlot(slotBuf.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLen));
   }
 }
 

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   HEARTBEAT_TS, HEAD, TAIL, STOP,
   HEADER_INT32_COUNT, HEADER_BYTE_SIZE, SLOT_SIZE,
+  PAYLOAD_LEN_OFFSET, PAYLOAD_OFFSET,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
 } from '../src/transport/sab-constants.js';
 import { createSABViews, writeSlot } from '../src/transport/sab.js';
@@ -53,8 +54,15 @@ describe('readLoop', () => {
     const { slabHeader, slabData } = makeSlab();
     const processed: number[] = [];
 
+    // data[0] = eventType in frame header; payloadLen = 1; payload[0] = 0xAB
+    // After the read-loop change, processSlot receives the payload subarray (1 byte),
+    // so we assert on payload[0], not the frame header byte.
     const data = new Uint8Array(SLOT_SIZE);
-    data[0] = 7;
+    const dv = new DataView(data.buffer);
+    data[0] = 7;                              // eventType in frame header
+    dv.setUint16(PAYLOAD_LEN_OFFSET, 1, true); // payloadLen = 1
+    data[PAYLOAD_OFFSET] = 0xAB;              // payload byte 0
+
     const { slabHeader: sh, slabData: sd } = makeSlab();
     writeSlot(header, slots, data, CAPACITY, sh, sd, 'drop-newest');
     writeSlot(header, slots, data, CAPACITY, sh, sd, 'drop-newest');
@@ -67,7 +75,7 @@ describe('readLoop', () => {
     }, slabHeader, slabData);
 
     expect(processed.length).toBe(2);
-    expect(processed[0]).toBe(7);
+    expect(processed[0]).toBe(0xAB); // payload byte 0, not frame header byte
   });
 
   it('process-then-advance: HEAD is still old value inside processSlot', async () => {
