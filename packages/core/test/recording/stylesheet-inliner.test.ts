@@ -165,8 +165,12 @@ describe('inlineStylesheets — href filtering', () => {
     vi.stubGlobal('fetch', fetchMock);
     await inlineStylesheets(root);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('https://example.com/styles.css', expect.objectContaining({ credentials: 'omit' }));
     const ev = events.find(e => e.type === 'css-inline');
-    expect(ev?.type === 'css-inline' && ev.sheets).toHaveLength(1);
+    expect(ev).toBeDefined();
+    if (ev?.type === 'css-inline') {
+      expect(ev.sheets).toHaveLength(1);
+    }
   });
 
   it('ignores <link> without rel="stylesheet"', async () => {
