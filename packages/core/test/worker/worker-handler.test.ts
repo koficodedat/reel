@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createProcessSlot } from '../../src/worker/worker.js';
+import { createProcessSlot, createFlushHandler } from '../../src/worker/worker.js';
 import { encode } from '../../src/transport/codec.js';
 import { readLoop } from '../../src/worker/read-loop.js';
 import { createSABViews, writeSlot } from '../../src/transport/sab.js';
@@ -122,5 +122,47 @@ describe('readLoop integration: slab path', () => {
     const received = onEvent.mock.calls[0]?.[0] as FullSnapshotEvent | undefined;
     expect(received?.type).toBe('full-snapshot');
     expect(received?.node.childNodes?.[0]?.textContent).toBe('a'.repeat(200));
+  });
+});
+
+describe('createFlushHandler', () => {
+  it('calls store.flush() when message type is "flush"', async () => {
+    const store = mockStore();
+    const handler = createFlushHandler(store);
+    await handler({ data: { type: 'flush' } } as MessageEvent);
+    expect(store.flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('flush message with an empty buffer is a safe no-op (flush called, no write)', async () => {
+    const store = mockStore();
+    (store.flush as ReturnType<typeof vi.fn>).mockResolvedValueOnce(undefined);
+    const handler = createFlushHandler(store);
+    await expect(handler({ data: { type: 'flush' } } as MessageEvent)).resolves.toBeUndefined();
+    expect(store.flush).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores non-flush post-init messages without throwing', async () => {
+    const store = mockStore();
+    const handler = createFlushHandler(store);
+    await handler({ data: { type: 'some-future-message' } } as MessageEvent);
+    expect(store.flush).not.toHaveBeenCalled();
+  });
+
+  it('ignores messages with no data without throwing', async () => {
+    const store = mockStore();
+    const handler = createFlushHandler(store);
+    await expect(handler({ data: null } as MessageEvent)).resolves.toBeUndefined();
+    expect(store.flush).not.toHaveBeenCalled();
+  });
+
+  it('flush message arriving after readLoop exits (post-STOP) calls store.flush(); no crash', async () => {
+    // Simulates the race: STOP signal fires, readLoop exits, worker receives a late flush message.
+    // The handler must still call store.flush() — safety comes from EventStore#closed guard, not here.
+    const store = mockStore();
+    const handler = createFlushHandler(store);
+    // Call the handler twice to simulate multiple post-STOP flush messages
+    await handler({ data: { type: 'flush' } } as MessageEvent);
+    await handler({ data: { type: 'flush' } } as MessageEvent);
+    expect(store.flush).toHaveBeenCalledTimes(2);
   });
 });

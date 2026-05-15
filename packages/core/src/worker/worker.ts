@@ -33,6 +33,15 @@ export function createProcessSlot(
   };
 }
 
+// Exported for testability — the WorkerGlobalScope guard prevents testing the bootstrap directly.
+export function createFlushHandler(
+  store: Pick<EventStore, 'flush'>,
+): (msg: MessageEvent) => Promise<void> {
+  return async (msg: MessageEvent) => {
+    if (msg.data?.type === 'flush') await store.flush();
+  };
+}
+
 // Guard: only run worker bootstrap when executing inside a real Worker context.
 // Importing this module in tests (Node/jsdom) must not call postMessage / access self.
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
@@ -40,12 +49,18 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
 
   self.onmessage = async (event: MessageEvent<InitMessage>) => {
     if (event.data.type !== 'init') return;
+
     const { sab, sab2, capacity, sessionId, startedAt, url } = event.data;
     const { header, slots } = createSABViews(sab, capacity);
     const { slabHeader, slabData } = createSlabViews(sab2);
     const db = await openDB().catch(() => null);
     const store = new EventStore(db, { sessionId, startedAt, url });
-    const processSlot = createProcessSlot(store, (_event: RecordingEvent): void => { /* future real-time hook */ });
+
+    // Replace handler so post-init messages reach store via closure.
+    // Init-handler's async frame continues below (readLoop → close → worker-stopped).
+    self.onmessage = createFlushHandler(store);
+
+    const processSlot = createProcessSlot(store, (_event: RecordingEvent): void => {});
     await readLoop(header, slots, capacity, processSlot, slabHeader, slabData);
     await store.close();
     postMessage({ type: 'worker-stopped' });
