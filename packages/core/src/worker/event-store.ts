@@ -58,6 +58,8 @@ export class EventStore {
       this.#flushing = null;
       // Post-flush re-trigger: prevents high-throughput frames from waiting for the timer.
       if (!this.#closed && this.#bufferedBytes >= this.#config.maxBytes) this.#tryFlush();
+    }).catch(() => {
+      this.#flushing = null;
     });
   }
 

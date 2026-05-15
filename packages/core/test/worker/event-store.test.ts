@@ -152,3 +152,27 @@ describe('EventStore — null db (no-op mode)', () => {
     await store.close(); // must not throw
   });
 });
+
+describe('EventStore — writeChunk failure', () => {
+  it('chunkIndex advances even when writeChunk fails — next flush gets a fresh key', async () => {
+    // Spy on writeChunk at the module level to make the first call reject
+    const idbModule = await import('../../src/storage/idb.js');
+    const spy = vi.spyOn(idbModule, 'writeChunk').mockRejectedValueOnce(new Error('quota exceeded'));
+
+    const store = new EventStore(db, SESSION, { maxBytes: 10, intervalMs: 60_000 });
+    store.append(new Uint8Array(10)); // triggers flush → writeChunk fails (chunkIndex 0 is used, then index advances to 1)
+    await new Promise(resolve => setTimeout(resolve, 10)); // let the failed flush settle
+
+    spy.mockRestore();
+
+    store.append(new Uint8Array(5));  // triggers no flush (5 < 10); picked up by close
+    await store.close(); // flushes remaining 5 bytes with chunkIndex 1
+
+    const chunks = await readSessionChunks(db, SESSION.sessionId);
+    // chunk 0 failed to write; chunk 1 (the remaining 5 bytes) succeeded
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.byteLength).toBe(5);
+
+    spy.mockRestore(); // idempotent — safe to call twice
+  });
+});
