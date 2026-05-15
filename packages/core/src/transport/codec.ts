@@ -1,0 +1,518 @@
+import type {
+  RecordingEvent, SerializedNode, FormState,
+} from '../recording/events.js';
+import { PAYLOAD_OFFSET, FLAG_RETARGETED } from './sab-constants.js';
+
+export const EVENT_TYPE = {
+  FULL_SNAPSHOT : 0x01, CSS_INLINE    : 0x02,
+  NODE_ADDED    : 0x10, NODE_REMOVED  : 0x11, ATTR_CHANGE   : 0x12, CHAR_DATA     : 0x13,
+  POINTER       : 0x20, KEYBOARD      : 0x21, INPUT         : 0x22, FOCUS         : 0x23,
+  SCROLL        : 0x24, RESIZE        : 0x25, VISIBILITY    : 0x26, SELECTION     : 0x27,
+  NAVIGATION    : 0x28, CLIPBOARD     : 0x29, DRAG          : 0x2a,
+  CSS_INSERT    : 0x30, CSS_DELETE    : 0x31, CSS_REPLACE   : 0x32,
+} as const;
+
+const ENC = new TextEncoder();
+const DEC = new TextDecoder();
+
+// ── Writer ────────────────────────────────────────────────────────────────────
+
+class Writer {
+  private buf: Uint8Array;
+  private view: DataView;
+  pos = 0;
+
+  constructor(initial = 512) {
+    this.buf = new Uint8Array(initial);
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  private grow(n: number): void {
+    if (this.pos + n <= this.buf.byteLength) return;
+    let cap = this.buf.byteLength * 2;
+    while (cap < this.pos + n) cap *= 2;
+    const next = new Uint8Array(cap);
+    next.set(this.buf);
+    this.buf = next;
+    this.view = new DataView(this.buf.buffer);
+  }
+
+  // Advance pos by n without writing (pre-zeroed by Uint8Array construction)
+  skip(n: number): void { this.grow(n); this.pos += n; }
+
+  u8(v: number): void { this.grow(1); this.view.setUint8(this.pos++, v); }
+  u16(v: number): void { this.grow(2); this.view.setUint16(this.pos, v, true); this.pos += 2; }
+  u32(v: number): void { this.grow(4); this.view.setUint32(this.pos, v, true); this.pos += 4; }
+  i32(v: number): void { this.grow(4); this.view.setInt32(this.pos, v, true); this.pos += 4; }
+  f64(v: number): void { this.grow(8); this.view.setFloat64(this.pos, v, true); this.pos += 8; }
+
+  bytes(src: Uint8Array): void {
+    this.grow(src.byteLength);
+    this.buf.set(src, this.pos);
+    this.pos += src.byteLength;
+  }
+
+  // Write UTF-8 string with byte-count prefix of width lenBytes (1, 2, or 4)
+  utf8(s: string, lenBytes: 1 | 2 | 4): void {
+    const encoded = ENC.encode(s);
+    if (lenBytes === 1) this.u8(encoded.byteLength);
+    else if (lenBytes === 2) this.u16(encoded.byteLength);
+    else this.u32(encoded.byteLength);
+    this.bytes(encoded);
+  }
+
+  // Patch frame header in-place after the payload has been written
+  patch(offset: number, value: number, bytes: 1 | 2): void {
+    if (bytes === 1) this.view.setUint8(offset, value);
+    else this.view.setUint16(offset, value, true);
+  }
+
+  // Returns the used portion [0, pos) — a view, not a copy
+  finish(): Uint8Array { return this.buf.subarray(0, this.pos); }
+}
+
+// ── Reader ────────────────────────────────────────────────────────────────────
+
+class Reader {
+  pos = 0;
+  private readonly view: DataView;
+
+  constructor(private readonly buf: Uint8Array) {
+    this.view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+
+  u8(): number  { return this.view.getUint8(this.pos++); }
+  u16(): number { const v = this.view.getUint16(this.pos, true); this.pos += 2; return v; }
+  u32(): number { const v = this.view.getUint32(this.pos, true); this.pos += 4; return v; }
+  i32(): number { const v = this.view.getInt32(this.pos, true); this.pos += 4; return v; }
+  f64(): number { const v = this.view.getFloat64(this.pos, true); this.pos += 8; return v; }
+  utf8(n: number): string {
+    const s = DEC.decode(this.buf.subarray(this.pos, this.pos + n));
+    this.pos += n;
+    return s;
+  }
+}
+
+// ── SerializedNode encode / decode ────────────────────────────────────────────
+
+function encodeNode(w: Writer, node: SerializedNode): void {
+  w.u8(node.nodeType);
+  w.u32(node.nodeId);
+
+  if (node.nodeType === 3) {
+    // Text node
+    const blocked = node.blocked === true;
+    w.u8(blocked ? 0x01 : 0x00);
+    if (blocked) {
+      w.u16(0);
+    } else {
+      w.utf8(node.textContent ?? '', 2);
+    }
+    return;
+  }
+
+  // Element node
+  const blocked = node.blocked === true;
+  const hasAttributes = !blocked && node.attributes != null && Object.keys(node.attributes).length > 0;
+  const hasChildren = !blocked && node.childNodes != null && node.childNodes.length > 0;
+  const hasFormState = !blocked && node.formState != null;
+
+  let nodeFlags = 0;
+  if (blocked)       nodeFlags |= 0x01;
+  if (hasFormState)  nodeFlags |= 0x02;
+  if (hasAttributes) nodeFlags |= 0x04;
+  if (hasChildren)   nodeFlags |= 0x08;
+
+  w.u8(nodeFlags);
+  w.utf8(node.tagName ?? '', 1);
+  if (blocked) return; // nodeFlags = 0x01 only; no further sections
+
+  if (hasAttributes) {
+    const entries = Object.entries(node.attributes!);
+    w.u8(entries.length);
+    for (const [key, val] of entries) {
+      w.utf8(key, 1);
+      w.utf8(val, 2);
+    }
+  }
+
+  if (hasChildren) {
+    const children = node.childNodes!;
+    w.u32(children.length);
+    for (const child of children) encodeNode(w, child);
+  }
+
+  if (hasFormState) {
+    const fs = node.formState!;
+    let formFlags = 0;
+    if (fs.liveValue !== undefined)         formFlags |= 0x01;
+    if (fs.liveChecked !== undefined)       formFlags |= 0x02;
+    if (fs.liveSelectedIndex !== undefined) formFlags |= 0x04;
+    w.u8(formFlags);
+    if (fs.liveValue !== undefined)         w.utf8(fs.liveValue, 2);
+    if (fs.liveChecked !== undefined)       w.u8(fs.liveChecked ? 1 : 0);
+    if (fs.liveSelectedIndex !== undefined) w.i32(fs.liveSelectedIndex);
+  }
+}
+
+function decodeNode(r: Reader): SerializedNode {
+  const nodeType = r.u8();
+  const nodeId = r.u32();
+
+  if (nodeType === 3) {
+    const nodeFlags = r.u8();
+    const textLen = r.u16();
+    const textContent = r.utf8(textLen);
+    const node: SerializedNode = { nodeType, nodeId, textContent };
+    if (nodeFlags & 0x01) node.blocked = true;
+    return node;
+  }
+
+  // Element node
+  const nodeFlags = r.u8();
+  const blocked     = (nodeFlags & 0x01) !== 0;
+  const hasFormState  = (nodeFlags & 0x02) !== 0;
+  const hasAttributes = (nodeFlags & 0x04) !== 0;
+  const hasChildren   = (nodeFlags & 0x08) !== 0;
+
+  const tagNameLen = r.u8();
+  const tagName = r.utf8(tagNameLen);
+  const node: SerializedNode = { nodeType, nodeId, tagName };
+
+  if (blocked) { node.blocked = true; return node; }
+
+  if (hasAttributes) {
+    const attrCount = r.u8();
+    const attributes: Record<string, string> = {};
+    for (let i = 0; i < attrCount; i++) {
+      const keyLen = r.u8();
+      const key = r.utf8(keyLen);
+      const valLen = r.u16();
+      attributes[key] = r.utf8(valLen);
+    }
+    node.attributes = attributes;
+  }
+
+  if (hasChildren) {
+    const childCount = r.u32();
+    const childNodes: SerializedNode[] = [];
+    for (let i = 0; i < childCount; i++) childNodes.push(decodeNode(r));
+    node.childNodes = childNodes;
+  }
+
+  if (hasFormState) {
+    const formFlags = r.u8();
+    const fs: FormState = {};
+    if (formFlags & 0x01) { const len = r.u16(); fs.liveValue = r.utf8(len); }
+    if (formFlags & 0x02) { fs.liveChecked = r.u8() === 1; }
+    if (formFlags & 0x04) { fs.liveSelectedIndex = r.i32(); }
+    node.formState = fs;
+  }
+
+  return node;
+}
+
+// ── encode() ─────────────────────────────────────────────────────────────────
+
+export function encode(event: RecordingEvent): Uint8Array {
+  const w = new Writer();
+  w.skip(PAYLOAD_OFFSET); // bytes 0–7 reserved for frame header (pre-zeroed)
+
+  let eventTypeId = 0;
+  let flags = 0;
+
+  switch (event.type) {
+    case 'full-snapshot': {
+      eventTypeId = EVENT_TYPE.FULL_SNAPSHOT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(0.0); // no ts field on FullSnapshotEvent
+      w.i32(event.scrollX);
+      w.i32(event.scrollY);
+      w.u32(event.viewportWidth);
+      w.u32(event.viewportHeight);
+      w.u16(event.adoptedSheets.length);
+      for (const cssText of event.adoptedSheets) w.utf8(cssText, 4);
+      encodeNode(w, event.node);
+      break;
+    }
+    case 'css-inline': {
+      eventTypeId = EVENT_TYPE.CSS_INLINE;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u16(event.sheets.length);
+      for (const { href, cssText } of event.sheets) {
+        w.utf8(href, 2);
+        w.utf8(cssText, 4); // u32 length: stylesheets can exceed 64 KB
+      }
+      break;
+    }
+    case 'node-added': {
+      eventTypeId = EVENT_TYPE.NODE_ADDED;
+      w.u8(eventTypeId); w.u8(flags); w.f64(0.0); // no ts field on NodeAddedEvent
+      w.u32(event.nodeId);
+      w.u32(event.parentId);
+      w.u32(event.nextSiblingId === null ? 0xFFFFFFFF : event.nextSiblingId);
+      encodeNode(w, event.serialized);
+      break;
+    }
+    case 'node-removed': {
+      eventTypeId = EVENT_TYPE.NODE_REMOVED;
+      w.u8(eventTypeId); w.u8(flags); w.f64(0.0); // no ts field on NodeRemovedEvent
+      w.u32(event.nodeId);
+      break;
+    }
+    case 'attr-change': {
+      eventTypeId = EVENT_TYPE.ATTR_CHANGE;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.nodeId);
+      w.utf8(event.name, 1);
+      if (event.value === null) {
+        w.u8(0); // hasValue = 0
+      } else {
+        w.u8(1); // hasValue = 1
+        w.utf8(event.value, 2);
+      }
+      break;
+    }
+    case 'char-data': {
+      eventTypeId = EVENT_TYPE.CHAR_DATA;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.nodeId);
+      w.utf8(event.text, 2);
+      break;
+    }
+    case 'pointer': {
+      eventTypeId = EVENT_TYPE.POINTER;
+      flags = event.retargeted ? FLAG_RETARGETED : 0;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['pointerdown', 'pointermove', 'pointerup'].indexOf(event.kind));
+      w.u32(event.targetNodeId);
+      break;
+    }
+    case 'keyboard': {
+      eventTypeId = EVENT_TYPE.KEYBOARD;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['keydown', 'keyup'].indexOf(event.kind));
+      w.utf8(event.key, 2);
+      break;
+    }
+    case 'input': {
+      eventTypeId = EVENT_TYPE.INPUT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.targetNodeId);
+      w.utf8(event.value, 2);
+      break;
+    }
+    case 'focus': {
+      eventTypeId = EVENT_TYPE.FOCUS;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['focusin', 'focusout'].indexOf(event.kind));
+      w.u32(event.targetNodeId);
+      break;
+    }
+    case 'scroll': {
+      eventTypeId = EVENT_TYPE.SCROLL;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.targetNodeId);
+      w.i32(event.x);
+      w.i32(event.y);
+      break;
+    }
+    case 'resize': {
+      eventTypeId = EVENT_TYPE.RESIZE;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.width);
+      w.u32(event.height);
+      break;
+    }
+    case 'visibility': {
+      eventTypeId = EVENT_TYPE.VISIBILITY;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(event.hidden ? 1 : 0);
+      break;
+    }
+    case 'selection': {
+      eventTypeId = EVENT_TYPE.SELECTION;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.utf8(event.text, 2);
+      break;
+    }
+    case 'navigation': {
+      eventTypeId = EVENT_TYPE.NAVIGATION;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['push', 'replace', 'pop'].indexOf(event.method));
+      w.utf8(event.url, 2);
+      break;
+    }
+    case 'clipboard': {
+      eventTypeId = EVENT_TYPE.CLIPBOARD;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['paste', 'copy', 'cut'].indexOf(event.kind));
+      w.u32(event.targetNodeId);
+      w.utf8(event.content, 2);
+      break;
+    }
+    case 'drag': {
+      eventTypeId = EVENT_TYPE.DRAG;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(['dragstart', 'drop'].indexOf(event.kind));
+      w.u32(event.targetNodeId);
+      w.utf8(event.content, 2);
+      break;
+    }
+    case 'css-insert': {
+      eventTypeId = EVENT_TYPE.CSS_INSERT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.sheetId);
+      w.utf8(event.rule, 2);
+      w.u32(event.index);
+      break;
+    }
+    case 'css-delete': {
+      eventTypeId = EVENT_TYPE.CSS_DELETE;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.sheetId);
+      w.u32(event.index);
+      break;
+    }
+    case 'css-replace': {
+      eventTypeId = EVENT_TYPE.CSS_REPLACE;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.sheetId);
+      w.utf8(event.text, 4); // u32 length: replaced stylesheet can exceed 64 KB
+      break;
+    }
+  }
+
+  const payloadLen = w.pos - PAYLOAD_OFFSET;
+  const out = w.finish();
+
+  // Patch 8-byte frame header in-place:
+  // [0] eventType, [1] flags, [2–3] payloadLen LE, [4–7] eventId = 0 (filled by writeSlot)
+  w.patch(0, eventTypeId, 1);
+  w.patch(1, flags, 1);
+  w.patch(2, payloadLen, 2);
+
+  return out;
+}
+
+// ── decode() ─────────────────────────────────────────────────────────────────
+
+export function decode(payload: Uint8Array): RecordingEvent {
+  const r = new Reader(payload);
+  const eventTypeId = r.u8();
+  const flags = r.u8();
+  const tsRaw = r.f64();
+
+  switch (eventTypeId) {
+    case EVENT_TYPE.FULL_SNAPSHOT: {
+      const scrollX = r.i32();
+      const scrollY = r.i32();
+      const viewportWidth = r.u32();
+      const viewportHeight = r.u32();
+      const adoptedCount = r.u16();
+      const adoptedSheets: string[] = [];
+      for (let i = 0; i < adoptedCount; i++) {
+        const len = r.u32();
+        adoptedSheets.push(r.utf8(len));
+      }
+      const node = decodeNode(r);
+      return { type: 'full-snapshot', node, adoptedSheets, scrollX, scrollY, viewportWidth, viewportHeight };
+    }
+    case EVENT_TYPE.CSS_INLINE: {
+      const sheetCount = r.u16();
+      const sheets: Array<{ href: string; cssText: string }> = [];
+      for (let i = 0; i < sheetCount; i++) {
+        const hrefLen = r.u16();
+        const href = r.utf8(hrefLen);
+        const cssTextLen = r.u32();
+        sheets.push({ href, cssText: r.utf8(cssTextLen) });
+      }
+      return { type: 'css-inline', sheets, ts: tsRaw };
+    }
+    case EVENT_TYPE.NODE_ADDED: {
+      const nodeId = r.u32();
+      const parentId = r.u32();
+      const raw = r.u32();
+      const nextSiblingId = raw === 0xFFFFFFFF ? null : raw;
+      const serialized = decodeNode(r);
+      return { type: 'node-added', nodeId, parentId, nextSiblingId, serialized };
+    }
+    case EVENT_TYPE.NODE_REMOVED: {
+      return { type: 'node-removed', nodeId: r.u32() };
+    }
+    case EVENT_TYPE.ATTR_CHANGE: {
+      const nodeId = r.u32();
+      const nameLen = r.u8();
+      const name = r.utf8(nameLen);
+      const hasValue = r.u8();
+      const value = hasValue === 1 ? r.utf8(r.u16()) : null;
+      return { type: 'attr-change', nodeId, name, value, ts: tsRaw };
+    }
+    case EVENT_TYPE.CHAR_DATA: {
+      const nodeId = r.u32();
+      return { type: 'char-data', nodeId, text: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.POINTER: {
+      const KINDS = ['pointerdown', 'pointermove', 'pointerup'] as const;
+      const kind = KINDS[r.u8()] ?? 'pointerdown';
+      return {
+        type: 'pointer', kind, targetNodeId: r.u32(),
+        retargeted: (flags & FLAG_RETARGETED) !== 0, ts: tsRaw,
+      };
+    }
+    case EVENT_TYPE.KEYBOARD: {
+      const KINDS = ['keydown', 'keyup'] as const;
+      const kind = KINDS[r.u8()] ?? 'keydown';
+      return { type: 'keyboard', kind, key: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.INPUT: {
+      return { type: 'input', targetNodeId: r.u32(), value: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.FOCUS: {
+      const KINDS = ['focusin', 'focusout'] as const;
+      const kind = KINDS[r.u8()] ?? 'focusin';
+      return { type: 'focus', kind, targetNodeId: r.u32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.SCROLL: {
+      return { type: 'scroll', targetNodeId: r.u32(), x: r.i32(), y: r.i32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.RESIZE: {
+      return { type: 'resize', width: r.u32(), height: r.u32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.VISIBILITY: {
+      return { type: 'visibility', hidden: r.u8() === 1, ts: tsRaw };
+    }
+    case EVENT_TYPE.SELECTION: {
+      return { type: 'selection', text: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.NAVIGATION: {
+      const METHODS = ['push', 'replace', 'pop'] as const;
+      const method = METHODS[r.u8()] ?? 'push';
+      return { type: 'navigation', url: r.utf8(r.u16()), method, ts: tsRaw };
+    }
+    case EVENT_TYPE.CLIPBOARD: {
+      const KINDS = ['paste', 'copy', 'cut'] as const;
+      const kind = KINDS[r.u8()] ?? 'paste';
+      return { type: 'clipboard', kind, targetNodeId: r.u32(), content: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.DRAG: {
+      const KINDS = ['dragstart', 'drop'] as const;
+      const kind = KINDS[r.u8()] ?? 'dragstart';
+      return { type: 'drag', kind, targetNodeId: r.u32(), content: r.utf8(r.u16()), ts: tsRaw };
+    }
+    case EVENT_TYPE.CSS_INSERT: {
+      const sheetId = r.u32();
+      const rule = r.utf8(r.u16());
+      return { type: 'css-insert', sheetId, rule, index: r.u32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.CSS_DELETE: {
+      return { type: 'css-delete', sheetId: r.u32(), index: r.u32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.CSS_REPLACE: {
+      return { type: 'css-replace', sheetId: r.u32(), text: r.utf8(r.u32()), ts: tsRaw };
+    }
+    default:
+      throw new RangeError(
+        `unknown eventType: 0x${eventTypeId.toString(16).padStart(2, '0')}`,
+      );
+  }
+}
