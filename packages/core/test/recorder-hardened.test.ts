@@ -333,3 +333,74 @@ describe('recorder — hardened', () => {
     expect((errors[0] as RecorderError).code).toBe('worker-crash');
   });
 });
+
+describe('recorder — sessionId threading', () => {
+  it('start() includes a non-empty sessionId in the SAB init message', async () => {
+    const workers: ReturnType<typeof makeReadyWorker>[] = [];
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => {
+          const w = makeReadyWorker();
+          workers.push(w);
+          return w as unknown as Worker;
+        },
+      },
+    });
+
+    const startP = recorder.start();
+    workers[0]!.dispatchReady();
+    await startP;
+
+    const initCall = workers[0]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    );
+    expect(initCall).toBeDefined();
+    const msg = initCall![0] as { sessionId?: string };
+    expect(typeof msg.sessionId).toBe('string');
+    expect(msg.sessionId!.length).toBeGreaterThan(0);
+
+    const stopP = recorder.stop();
+    workers[0]!.dispatchStopped();
+    await stopP;
+  });
+
+  it('respawned worker receives the same sessionId as the original', async () => {
+    const workers: ReturnType<typeof makeReadyWorker>[] = [];
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => {
+          const w = makeReadyWorker();
+          workers.push(w);
+          return w as unknown as Worker;
+        },
+        maxRespawns: 1,
+      },
+    });
+
+    const startP = recorder.start();
+    workers[0]!.dispatchReady();
+    await startP;
+
+    const firstInit = workers[0]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    )![0] as { sessionId: string };
+
+    // Simulate worker crash → respawn
+    workers[0]!.onerror?.({} as ErrorEvent);
+    await Promise.resolve();
+    workers[1]!.dispatchReady();
+    await Promise.resolve();
+
+    const secondInit = workers[1]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    )![0] as { sessionId: string };
+
+    expect(secondInit.sessionId).toBe(firstInit.sessionId);
+
+    const stopP = recorder.stop();
+    workers[1]!.dispatchStopped();
+    await stopP;
+  });
+});

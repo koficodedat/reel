@@ -59,6 +59,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let isRespawning = false;
   let respawnCount = 0;
   let totalEvents = 0;
+  let sessionId: string | null = null;
 
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
@@ -136,7 +137,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     if (transport === 'sab' && sab !== null && sab2 !== null) {
-      newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity });
+      newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId: sessionId! });
     }
 
     heartbeatMonitor = createHeartbeatMonitor(header!, {
@@ -187,7 +188,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           cfg.eventQueue.onOverflow,
         );
 
-        worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity });
+        sessionId = crypto.randomUUID();
+        worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId });
 
         heartbeatMonitor = createHeartbeatMonitor(header, {
           heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs,
