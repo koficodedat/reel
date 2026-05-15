@@ -15,6 +15,14 @@ export const EVENT_TYPE = {
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
 
+// Module-level kind→index maps — avoids per-call array allocation on hot event paths
+const POINTER_KIND_IDX: Readonly<Record<string, number>> = { pointerdown: 0, pointermove: 1, pointerup: 2 };
+const KEYBOARD_KIND_IDX: Readonly<Record<string, number>> = { keydown: 0, keyup: 1 };
+const FOCUS_KIND_IDX: Readonly<Record<string, number>> = { focusin: 0, focusout: 1 };
+const NAV_METHOD_IDX: Readonly<Record<string, number>> = { push: 0, replace: 1, pop: 2 };
+const CLIPBOARD_KIND_IDX: Readonly<Record<string, number>> = { paste: 0, copy: 1, cut: 2 };
+const DRAG_KIND_IDX: Readonly<Record<string, number>> = { dragstart: 0, drop: 1 };
+
 // ── Writer ────────────────────────────────────────────────────────────────────
 
 class Writer {
@@ -55,6 +63,8 @@ class Writer {
   // Write UTF-8 string with byte-count prefix of width lenBytes (1, 2, or 4)
   utf8(s: string, lenBytes: 1 | 2 | 4): void {
     const encoded = ENC.encode(s);
+    if (lenBytes === 1 && encoded.byteLength > 255)
+      throw new RangeError(`string too long for u8 length prefix: ${encoded.byteLength} bytes`);
     if (lenBytes === 1) this.u8(encoded.byteLength);
     else if (lenBytes === 2) this.u16(encoded.byteLength);
     else this.u32(encoded.byteLength);
@@ -62,9 +72,10 @@ class Writer {
   }
 
   // Patch frame header in-place after the payload has been written
-  patch(offset: number, value: number, bytes: 1 | 2): void {
+  patch(offset: number, value: number, bytes: 1 | 2 | 4): void {
     if (bytes === 1) this.view.setUint8(offset, value);
-    else this.view.setUint16(offset, value, true);
+    else if (bytes === 2) this.view.setUint16(offset, value, true);
+    else this.view.setUint32(offset, value, true);
   }
 
   // Returns the used portion [0, pos) — a view, not a copy
@@ -127,6 +138,7 @@ function encodeNode(w: Writer, node: SerializedNode): void {
   w.utf8(node.tagName ?? '', 1);
   if (blocked) return; // nodeFlags = 0x01 only; no further sections
 
+  // Shadow-root encoding deferred to a later phase; SerializedNode has no shadow fields yet.
   if (hasAttributes) {
     const entries = Object.entries(node.attributes!);
     w.u8(entries.length);
@@ -284,16 +296,14 @@ export function encode(event: RecordingEvent): Uint8Array {
       eventTypeId = EVENT_TYPE.POINTER;
       flags = event.retargeted ? FLAG_RETARGETED : 0;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const pointerKindIdx = ['pointerdown', 'pointermove', 'pointerup'].indexOf(event.kind);
-      w.u8(pointerKindIdx >= 0 ? pointerKindIdx : 0);
+      w.u8(POINTER_KIND_IDX[event.kind] ?? 0);
       w.u32(event.targetNodeId);
       break;
     }
     case 'keyboard': {
       eventTypeId = EVENT_TYPE.KEYBOARD;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const keyboardKindIdx = ['keydown', 'keyup'].indexOf(event.kind);
-      w.u8(keyboardKindIdx >= 0 ? keyboardKindIdx : 0);
+      w.u8(KEYBOARD_KIND_IDX[event.kind] ?? 0);
       w.utf8(event.key, 2);
       break;
     }
@@ -307,8 +317,7 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'focus': {
       eventTypeId = EVENT_TYPE.FOCUS;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const focusKindIdx = ['focusin', 'focusout'].indexOf(event.kind);
-      w.u8(focusKindIdx >= 0 ? focusKindIdx : 0);
+      w.u8(FOCUS_KIND_IDX[event.kind] ?? 0);
       w.u32(event.targetNodeId);
       break;
     }
@@ -342,16 +351,14 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'navigation': {
       eventTypeId = EVENT_TYPE.NAVIGATION;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const navMethodIdx = ['push', 'replace', 'pop'].indexOf(event.method);
-      w.u8(navMethodIdx >= 0 ? navMethodIdx : 0);
+      w.u8(NAV_METHOD_IDX[event.method] ?? 0);
       w.utf8(event.url, 2);
       break;
     }
     case 'clipboard': {
       eventTypeId = EVENT_TYPE.CLIPBOARD;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const clipboardKindIdx = ['paste', 'copy', 'cut'].indexOf(event.kind);
-      w.u8(clipboardKindIdx >= 0 ? clipboardKindIdx : 0);
+      w.u8(CLIPBOARD_KIND_IDX[event.kind] ?? 0);
       w.u32(event.targetNodeId);
       w.utf8(event.content, 2);
       break;
@@ -359,8 +366,7 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'drag': {
       eventTypeId = EVENT_TYPE.DRAG;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      const dragKindIdx = ['dragstart', 'drop'].indexOf(event.kind);
-      w.u8(dragKindIdx >= 0 ? dragKindIdx : 0);
+      w.u8(DRAG_KIND_IDX[event.kind] ?? 0);
       w.u32(event.targetNodeId);
       w.utf8(event.content, 2);
       break;
@@ -395,7 +401,7 @@ export function encode(event: RecordingEvent): Uint8Array {
   // [0] eventType, [1] flags, [2–3] payloadLen LE, [4–7] eventId = 0 (filled by writeSlot)
   w.patch(0, eventTypeId, 1);
   w.patch(1, flags, 1);
-  w.patch(2, payloadLen, 2);
+  w.patch(2, payloadLen, 4);
 
   return w.finish();
 }

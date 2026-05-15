@@ -105,8 +105,7 @@ describe('readSlotHeader', () => {
     const data = new Uint8Array(SLOT_SIZE);
     data[EVENT_TYPE_OFFSET] = 42;
     data[FLAGS_OFFSET] = 0x01;
-    data[PAYLOAD_LEN_OFFSET] = 100;
-    data[PAYLOAD_LEN_OFFSET + 1] = 0;
+    new DataView(data.buffer, PAYLOAD_LEN_OFFSET, 4).setUint32(0, 100, true);
 
     writeSlot(header, slots, data, CAPACITY, slabHeader, slabData, 'drop-newest');
 

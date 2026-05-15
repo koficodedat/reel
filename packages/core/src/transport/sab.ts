@@ -40,7 +40,7 @@ export function writeSlot(
   const nextTail = (tail + 1) % capacity;
   if (nextTail === Atomics.load(header, HEAD)) return false;
 
-  const payloadLen = (data[PAYLOAD_LEN_OFFSET] ?? 0) | ((data[PAYLOAD_LEN_OFFSET + 1] ?? 0) << 8);
+  const payloadLen = new DataView(data.buffer, data.byteOffset + PAYLOAD_LEN_OFFSET, 4).getUint32(0, true);
   const offset = tail * SLOT_SIZE;
 
   if (payloadLen > PAYLOAD_MAX) {
@@ -59,8 +59,7 @@ export function writeSlot(
     slots[offset + FLAGS_OFFSET] = (data[FLAGS_OFFSET] ?? 0) | FLAG_IS_SLAB_PTR;
 
     // payload_len field stores 8 (pointer occupies 8 bytes: 4 offset + 4 size)
-    slots[offset + PAYLOAD_LEN_OFFSET]     = 8 & 0xff;
-    slots[offset + PAYLOAD_LEN_OFFSET + 1] = 0;
+    new DataView(slots.buffer, slots.byteOffset + offset + PAYLOAD_LEN_OFFSET, 4).setUint32(0, 8, true);
 
     const dvId = new DataView(slots.buffer, slots.byteOffset + offset + EVENT_ID_OFFSET, 4);
     dvId.setUint32(0, eventId >>> 0, true);
@@ -74,8 +73,7 @@ export function writeSlot(
     const eventId = Atomics.add(header, LAST_EVENT_ID, 1);
     slots[offset + EVENT_TYPE_OFFSET] = data[EVENT_TYPE_OFFSET] ?? 0;
     slots[offset + FLAGS_OFFSET] = data[FLAGS_OFFSET] ?? 0;
-    slots[offset + PAYLOAD_LEN_OFFSET]     = data[PAYLOAD_LEN_OFFSET] ?? 0;
-    slots[offset + PAYLOAD_LEN_OFFSET + 1] = data[PAYLOAD_LEN_OFFSET + 1] ?? 0;
+    new DataView(slots.buffer, slots.byteOffset + offset + PAYLOAD_LEN_OFFSET, 4).setUint32(0, payloadLen, true);
 
     const dv = new DataView(slots.buffer, slots.byteOffset + offset + EVENT_ID_OFFSET, 4);
     dv.setUint32(0, eventId >>> 0, true);
@@ -97,7 +95,7 @@ export function readSlotHeader(slots: Uint8Array, slotIndex: number): SlotHeader
   return {
     eventType: dv.getUint8(EVENT_TYPE_OFFSET),
     flags: dv.getUint8(FLAGS_OFFSET),
-    payloadLen: dv.getUint16(PAYLOAD_LEN_OFFSET, true),
+    payloadLen: dv.getUint32(PAYLOAD_LEN_OFFSET, true),
     eventId: dv.getUint32(EVENT_ID_OFFSET, true),
   };
 }

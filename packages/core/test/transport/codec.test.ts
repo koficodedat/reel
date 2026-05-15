@@ -251,10 +251,10 @@ describe('encode: output length', () => {
       type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 0,
     };
     const encoded = encode(event);
-    const payloadLen = frameView(encoded).getUint16(PAYLOAD_LEN_OFFSET, true);
+    const payloadLen = frameView(encoded).getUint32(PAYLOAD_LEN_OFFSET, true);
     expect(encoded.byteLength).toBe(PAYLOAD_OFFSET + payloadLen);
-    // 8-byte frame + 10-byte common header + 5-byte specific = 23 bytes; payloadLen = 15
-    expect(encoded.byteLength).toBe(23);
+    // 10-byte frame + 10-byte common header + 5-byte specific = 25 bytes; payloadLen = 15
+    expect(encoded.byteLength).toBe(25);
     expect(payloadLen).toBe(15);
   });
 });
@@ -308,8 +308,8 @@ describe('encode: ts field for no-ts events', () => {
 });
 
 describe('encode: full-snapshot payload exceeds PAYLOAD_MAX', () => {
-  it('payloadLen > 248 for a snapshot with a text node containing 200+ chars', () => {
-    // 200-char textContent ensures the payload always exceeds PAYLOAD_MAX (248).
+  it('payloadLen > 246 for a snapshot with a text node containing 200+ chars', () => {
+    // 200-char textContent ensures the payload always exceeds PAYLOAD_MAX (246).
     // Breakdown: 10 (common) + 18 (snapshot header) + 15 (html element node) + 208 (text node) = 251 bytes
     const event: FullSnapshotEvent = {
       type: 'full-snapshot',
@@ -321,7 +321,7 @@ describe('encode: full-snapshot payload exceeds PAYLOAD_MAX', () => {
       },
     };
     const encoded = encode(event);
-    const payloadLen = frameView(encoded).getUint16(PAYLOAD_LEN_OFFSET, true);
+    const payloadLen = frameView(encoded).getUint32(PAYLOAD_LEN_OFFSET, true);
     expect(payloadLen).toBeGreaterThan(PAYLOAD_MAX);
   });
 });

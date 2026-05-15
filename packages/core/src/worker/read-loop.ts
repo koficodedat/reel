@@ -51,7 +51,7 @@ async function dereferenceAndProcess(
     await processSlot(payload);
   } else {
     const payloadLen = new DataView(slotBuf.buffer, slotBuf.byteOffset)
-      .getUint16(PAYLOAD_LEN_OFFSET, true);
+      .getUint32(PAYLOAD_LEN_OFFSET, true);
     await processSlot(slotBuf.subarray(PAYLOAD_OFFSET, PAYLOAD_OFFSET + payloadLen));
   }
 }

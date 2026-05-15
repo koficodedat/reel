@@ -10,7 +10,7 @@ import {
 import { createSABViews, writeSlot, readSlotHeader } from '../src/transport/sab.js';
 import {
   HEADER_BYTE_SIZE, SLOT_SIZE,
-  FLAG_IS_SLAB_PTR, FLAGS_OFFSET, PAYLOAD_OFFSET,
+  FLAG_IS_SLAB_PTR, FLAGS_OFFSET, PAYLOAD_OFFSET, PAYLOAD_LEN_OFFSET,
 } from '../src/transport/sab-constants.js';
 
 function makeSlab() {
@@ -88,12 +88,11 @@ describe('writeSlot slab overflow round-trip', () => {
     const { header, slots } = makeRing();
     const { slabHeader, slabData } = makeSlab();
 
-    // encodeEvent-like: payload_len set to 249 (> PAYLOAD_MAX=248)
+    // encodeEvent-like: payload_len set to 249 (> PAYLOAD_MAX=246)
     // data buffer must be PAYLOAD_OFFSET + 249 bytes to hold the full oversized payload
     const data = new Uint8Array(PAYLOAD_OFFSET + 249);
     data[0] = 7; // event type
-    data[2] = 249 & 0xff; // payload_len LE low byte
-    data[3] = 0;          // payload_len LE high byte
+    new DataView(data.buffer, PAYLOAD_LEN_OFFSET, 4).setUint32(0, 249, true);
     // fill payload area with known bytes
     for (let i = 0; i < 249; i++) data[PAYLOAD_OFFSET + i] = i & 0xff;
 

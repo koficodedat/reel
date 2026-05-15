@@ -13,10 +13,10 @@ export const SLOT_SIZE = 256; // bytes per ring-buffer slot
 // Byte offsets within each 256-byte slot
 export const EVENT_TYPE_OFFSET = 0;      // u8
 export const FLAGS_OFFSET = 1;           // u8
-export const PAYLOAD_LEN_OFFSET = 2;     // u16 little-endian (2 bytes)
-export const EVENT_ID_OFFSET = 4;        // u32 little-endian (4 bytes)
-export const PAYLOAD_OFFSET = 8;         // 248 bytes of payload
-export const PAYLOAD_MAX = SLOT_SIZE - PAYLOAD_OFFSET; // 248
+export const PAYLOAD_LEN_OFFSET = 2;     // u32 little-endian (4 bytes)
+export const EVENT_ID_OFFSET = 6;        // 2 (type+flags) + 4 (payloadLen u32)
+export const PAYLOAD_OFFSET = 10;        // 2 + 4 + 4 (eventId u32)
+export const PAYLOAD_MAX = SLOT_SIZE - PAYLOAD_OFFSET; // 246
 
 // Slot flag bits
 export const FLAG_IS_SLAB_PTR = 0x01;

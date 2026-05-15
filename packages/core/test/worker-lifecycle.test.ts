@@ -60,7 +60,7 @@ describe('readLoop', () => {
     const data = new Uint8Array(SLOT_SIZE);
     const dv = new DataView(data.buffer);
     data[0] = 7;                              // eventType in frame header
-    dv.setUint16(PAYLOAD_LEN_OFFSET, 1, true); // payloadLen = 1
+    dv.setUint32(PAYLOAD_LEN_OFFSET, 1, true); // payloadLen = 1
     data[PAYLOAD_OFFSET] = 0xAB;              // payload byte 0
 
     const { slabHeader: sh, slabData: sd } = makeSlab();
