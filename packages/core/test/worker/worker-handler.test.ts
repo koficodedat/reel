@@ -24,6 +24,10 @@ function makeSlab() {
   return createSlabViews(sab2);
 }
 
+function mockStore() {
+  return { append: vi.fn(), flush: vi.fn(), close: vi.fn() } as any;
+}
+
 const pointerEvent: PointerEvent_ = {
   type: 'pointer', kind: 'pointerdown', targetNodeId: 42, retargeted: false, ts: 100,
 };
@@ -31,7 +35,7 @@ const pointerEvent: PointerEvent_ = {
 describe('createProcessSlot: direct invocation', () => {
   it('returns "ok" and calls onEvent with the decoded event', async () => {
     const onEvent = vi.fn();
-    const processor = createProcessSlot(onEvent);
+    const processor = createProcessSlot(mockStore(), onEvent);
     const payload = encode(pointerEvent).subarray(PAYLOAD_OFFSET);
     const result = await processor(payload);
     expect(result).toBe('ok');
@@ -43,17 +47,36 @@ describe('createProcessSlot: direct invocation', () => {
 
   it('returns "skip" for corrupt payload bytes; no crash', async () => {
     const onEvent = vi.fn();
-    const processor = createProcessSlot(onEvent);
-    const corrupt = new Uint8Array(32); // all zeros; eventType 0x00 = unknown → decode throws
+    const processor = createProcessSlot(mockStore(), onEvent);
+    const corrupt = new Uint8Array(32);
     const result = await processor(corrupt);
     expect(result).toBe('skip');
     expect(onEvent).not.toHaveBeenCalled();
   });
 
   it('no-op onEvent stub produces no error', async () => {
-    const processor = createProcessSlot((_event: RecordingEvent): void => { /* Phase 1.6 */ });
+    const processor = createProcessSlot(mockStore(), (_event: RecordingEvent): void => {});
     const payload = encode(pointerEvent).subarray(PAYLOAD_OFFSET);
     await expect(processor(payload)).resolves.toBe('ok');
+  });
+});
+
+describe('createProcessSlot: store interaction', () => {
+  it('calls store.append with the raw payload bytes when decode succeeds', async () => {
+    const store = mockStore();
+    const processor = createProcessSlot(store, vi.fn());
+    const payload = encode(pointerEvent).subarray(PAYLOAD_OFFSET);
+    await processor(payload);
+    expect(store.append).toHaveBeenCalledTimes(1);
+    expect(store.append).toHaveBeenCalledWith(payload);
+  });
+
+  it('does not call store.append when decode throws (corrupt payload)', async () => {
+    const store = mockStore();
+    const processor = createProcessSlot(store, vi.fn());
+    const corrupt = new Uint8Array(32);
+    await processor(corrupt);
+    expect(store.append).not.toHaveBeenCalled();
   });
 });
 
@@ -63,10 +86,10 @@ describe('readLoop integration: inline path', () => {
     const { slabHeader, slabData } = makeSlab();
 
     writeSlot(header, slots, encode(pointerEvent), CAPACITY, slabHeader, slabData, 'drop-newest');
-    Atomics.store(header, STOP, 1); // stop immediately so readLoop drains and exits
+    Atomics.store(header, STOP, 1);
 
     const onEvent = vi.fn();
-    await readLoop(header, slots, CAPACITY, createProcessSlot(onEvent), slabHeader, slabData);
+    await readLoop(header, slots, CAPACITY, createProcessSlot(mockStore(), onEvent), slabHeader, slabData);
 
     expect(onEvent).toHaveBeenCalledTimes(1);
     expect(onEvent).toHaveBeenCalledWith(
@@ -89,12 +112,11 @@ describe('readLoop integration: slab path', () => {
         childNodes: [{ nodeType: 3, nodeId: 2, textContent: 'a'.repeat(200) }],
       },
     };
-    // encode() produces > 256 bytes → writeSlot uses slab automatically
     writeSlot(header, slots, encode(snapshot), CAPACITY, slabHeader, slabData, 'drop-newest');
     Atomics.store(header, STOP, 1);
 
     const onEvent = vi.fn();
-    await readLoop(header, slots, CAPACITY, createProcessSlot(onEvent), slabHeader, slabData);
+    await readLoop(header, slots, CAPACITY, createProcessSlot(mockStore(), onEvent), slabHeader, slabData);
 
     expect(onEvent).toHaveBeenCalledTimes(1);
     const received = onEvent.mock.calls[0]?.[0] as FullSnapshotEvent | undefined;
