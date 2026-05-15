@@ -163,8 +163,9 @@ function decodeNode(r: Reader): SerializedNode {
     const nodeFlags = r.u8();
     const textLen = r.u16();
     const textContent = r.utf8(textLen);
-    const node: SerializedNode = { nodeType, nodeId, textContent };
-    if (nodeFlags & 0x01) node.blocked = true;
+    const blocked = (nodeFlags & 0x01) !== 0;
+    const node: SerializedNode = { nodeType, nodeId };
+    if (blocked) { node.blocked = true; } else { node.textContent = textContent; }
     return node;
   }
 
@@ -283,14 +284,16 @@ export function encode(event: RecordingEvent): Uint8Array {
       eventTypeId = EVENT_TYPE.POINTER;
       flags = event.retargeted ? FLAG_RETARGETED : 0;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['pointerdown', 'pointermove', 'pointerup'].indexOf(event.kind));
+      const pointerKindIdx = ['pointerdown', 'pointermove', 'pointerup'].indexOf(event.kind);
+      w.u8(pointerKindIdx >= 0 ? pointerKindIdx : 0);
       w.u32(event.targetNodeId);
       break;
     }
     case 'keyboard': {
       eventTypeId = EVENT_TYPE.KEYBOARD;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['keydown', 'keyup'].indexOf(event.kind));
+      const keyboardKindIdx = ['keydown', 'keyup'].indexOf(event.kind);
+      w.u8(keyboardKindIdx >= 0 ? keyboardKindIdx : 0);
       w.utf8(event.key, 2);
       break;
     }
@@ -304,7 +307,8 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'focus': {
       eventTypeId = EVENT_TYPE.FOCUS;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['focusin', 'focusout'].indexOf(event.kind));
+      const focusKindIdx = ['focusin', 'focusout'].indexOf(event.kind);
+      w.u8(focusKindIdx >= 0 ? focusKindIdx : 0);
       w.u32(event.targetNodeId);
       break;
     }
@@ -338,14 +342,16 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'navigation': {
       eventTypeId = EVENT_TYPE.NAVIGATION;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['push', 'replace', 'pop'].indexOf(event.method));
+      const navMethodIdx = ['push', 'replace', 'pop'].indexOf(event.method);
+      w.u8(navMethodIdx >= 0 ? navMethodIdx : 0);
       w.utf8(event.url, 2);
       break;
     }
     case 'clipboard': {
       eventTypeId = EVENT_TYPE.CLIPBOARD;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['paste', 'copy', 'cut'].indexOf(event.kind));
+      const clipboardKindIdx = ['paste', 'copy', 'cut'].indexOf(event.kind);
+      w.u8(clipboardKindIdx >= 0 ? clipboardKindIdx : 0);
       w.u32(event.targetNodeId);
       w.utf8(event.content, 2);
       break;
@@ -353,7 +359,8 @@ export function encode(event: RecordingEvent): Uint8Array {
     case 'drag': {
       eventTypeId = EVENT_TYPE.DRAG;
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(['dragstart', 'drop'].indexOf(event.kind));
+      const dragKindIdx = ['dragstart', 'drop'].indexOf(event.kind);
+      w.u8(dragKindIdx >= 0 ? dragKindIdx : 0);
       w.u32(event.targetNodeId);
       w.utf8(event.content, 2);
       break;
@@ -383,7 +390,6 @@ export function encode(event: RecordingEvent): Uint8Array {
   }
 
   const payloadLen = w.pos - PAYLOAD_OFFSET;
-  const out = w.finish();
 
   // Patch 8-byte frame header in-place:
   // [0] eventType, [1] flags, [2–3] payloadLen LE, [4–7] eventId = 0 (filled by writeSlot)
@@ -391,7 +397,7 @@ export function encode(event: RecordingEvent): Uint8Array {
   w.patch(1, flags, 1);
   w.patch(2, payloadLen, 2);
 
-  return out;
+  return w.finish();
 }
 
 // ── decode() ─────────────────────────────────────────────────────────────────

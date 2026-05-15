@@ -369,6 +369,19 @@ describe('SerializedNode: blocked element', () => {
   });
 });
 
+describe('SerializedNode: blocked text node', () => {
+  it('blocked text node round-trips without textContent', () => {
+    const event: NodeAddedEvent = {
+      type: 'node-added', nodeId: 10, parentId: 1, nextSiblingId: null,
+      serialized: { nodeType: 3, nodeId: 10, blocked: true },
+    };
+    const decoded = roundtrip(event);
+    if (decoded.type !== 'node-added') throw new Error('wrong type');
+    expect(decoded.serialized.blocked).toBe(true);
+    expect(decoded.serialized.textContent).toBeUndefined();
+  });
+});
+
 describe('SerializedNode: deep tree', () => {
   it('recursive encode → decode preserves full tree with formState', () => {
     const tree: SerializedNode = {
