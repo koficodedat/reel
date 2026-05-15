@@ -140,3 +140,58 @@ describe('Recording coordinator — snapshot', () => {
     document.body.removeChild(div);
   });
 });
+
+describe('Recording coordinator — css-inline', () => {
+  it('emits css-inline after installRecording when fetch succeeds', async () => {
+    // The global beforeEach already called installRecording (refCount → 1).
+    // We must uninstall first so we can stub fetch before re-installing.
+    uninstallRecording(); // 1 → 0
+
+    const link = document.createElement('link') as HTMLLinkElement;
+    link.setAttribute('rel', 'stylesheet');
+    link.setAttribute('href', 'https://example.com/styles.css');
+    document.head.appendChild(link);
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => '.body { color: red }',
+    }));
+
+    installRecording(defaultConfig); // 0 → 1: inlineStylesheets fires with mock in place
+
+    // inlineStylesheets is async fire-and-forget; wait for it to settle
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const ev = events.find(e => e.type === 'css-inline');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'css-inline') {
+      expect(ev.sheets).toHaveLength(1);
+      expect(ev.sheets[0]!.href).toBe('https://example.com/styles.css');
+    }
+
+    document.head.removeChild(link);
+    vi.unstubAllGlobals();
+    // global afterEach calls uninstallRecording() → 1 → 0 ✓
+  });
+
+  it('does not emit css-inline when all fetches fail', async () => {
+    uninstallRecording(); // 1 → 0
+
+    const link = document.createElement('link') as HTMLLinkElement;
+    link.setAttribute('rel', 'stylesheet');
+    link.setAttribute('href', 'https://example.com/styles.css');
+    document.head.appendChild(link);
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
+
+    installRecording(defaultConfig); // 0 → 1
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(events.filter(e => e.type === 'css-inline')).toHaveLength(0);
+
+    document.head.removeChild(link);
+    vi.unstubAllGlobals();
+    // global afterEach handles final uninstallRecording() ✓
+  });
+});
