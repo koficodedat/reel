@@ -47,7 +47,7 @@ export class EventStore {
   // and the post-flush check (in #tryFlush) will start the next flush automatically.
   append(frame: Uint8Array): void {
     if (!this.#db || this.#closed) return;
-    this.#buffer.push(frame);
+    this.#buffer.push(frame.slice());  // own the bytes regardless of caller's buffer lifetime
     this.#bufferedBytes += frame.byteLength;
     if (this.#bufferedBytes >= this.#config.maxBytes) this.#tryFlush();
   }
