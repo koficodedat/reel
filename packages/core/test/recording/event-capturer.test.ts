@@ -335,3 +335,102 @@ describe('EventCapturer — maskInputs', () => {
     if (ev?.type === 'input') expect(ev.value).toBe('choice-a');
   });
 });
+
+describe('EventCapturer — clipboard events', () => {
+  it('emits clipboard paste event with <elided> content when captureClipboardContent: false (default)', () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true }));
+
+    const ev = events.find(e => e.type === 'clipboard');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'clipboard') {
+      expect(ev.kind).toBe('paste');
+      expect(ev.content).toBe('<elided>');
+    }
+  });
+
+  it('emits clipboard events for copy and cut kinds', () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(new ClipboardEvent('copy', { bubbles: true }));
+    input.dispatchEvent(new ClipboardEvent('cut',  { bubbles: true }));
+
+    const kinds = events.filter(e => e.type === 'clipboard').map(e => (e as { kind: string }).kind);
+    expect(kinds).toContain('copy');
+    expect(kinds).toContain('cut');
+  });
+
+  it('captures clipboard text when captureClipboardContent: true', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { captureClipboardContent: true } }));
+    capturer.install();
+    events.length = 0;
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'pasted text');
+    input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: dt }));
+
+    const ev = events.find(e => e.type === 'clipboard');
+    if (ev?.type === 'clipboard') expect(ev.content).toBe('pasted text');
+  });
+});
+
+describe('EventCapturer — drag events', () => {
+  it('emits drag dragstart event with <elided> content when captureDragContent: false (default)', () => {
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    div.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'drag');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'drag') {
+      expect(ev.kind).toBe('dragstart');
+      expect(ev.content).toBe('<elided>');
+    }
+  });
+
+  it('captures drag text when captureDragContent: true', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { captureDragContent: true } }));
+    capturer.install();
+    events.length = 0;
+
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'dragged text');
+    div.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+
+    const ev = events.find(e => e.type === 'drag');
+    if (ev?.type === 'drag') expect(ev.content).toBe('dragged text');
+  });
+});
+
+describe('EventCapturer — captureEventsAt: both', () => {
+  beforeEach(() => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ captureEventsAt: 'both' }));
+    capturer.install();
+    events.length = 0;
+  });
+
+  it('captures propagating events (pointer) when captureEventsAt: both', () => {
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    div.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+    expect(events.some(e => e.type === 'pointer')).toBe(true);
+  });
+
+  it('captures window-only events (resize) when captureEventsAt: both', () => {
+    window.dispatchEvent(new Event('resize'));
+    expect(events.some(e => e.type === 'resize')).toBe(true);
+  });
+
+  it('captures document-only events (visibilitychange) when captureEventsAt: both', () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(events.some(e => e.type === 'visibility')).toBe(true);
+  });
+});
