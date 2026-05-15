@@ -67,7 +67,12 @@ describe('inlineStylesheets — successful fetches', () => {
     });
     await inlineStylesheets(root);
     const ev = events.find(e => e.type === 'css-inline');
-    expect(ev?.type === 'css-inline' && ev.sheets).toHaveLength(2);
+    expect(ev).toBeDefined();
+    if (ev?.type === 'css-inline') {
+      expect(ev.sheets).toHaveLength(2);
+      expect(ev.sheets[0]!.cssText).toBe('.a {}');
+      expect(ev.sheets[1]!.cssText).toBe('.b {}');
+    }
   });
 
   it('ts field is a finite number', async () => {
@@ -189,7 +194,6 @@ describe('inlineStylesheets — timeout', () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation(
       (url: string, init?: RequestInit) => {
         if (url === 'https://example.com/slow.css') {
-          // Never resolves — only rejects when AbortController fires
           return new Promise<Response>((_, reject) => {
             init?.signal?.addEventListener('abort', () =>
               reject(new DOMException('The operation was aborted.', 'AbortError'))
@@ -201,7 +205,13 @@ describe('inlineStylesheets — timeout', () => {
     ));
 
     const promise = inlineStylesheets(root);
-    await vi.advanceTimersByTimeAsync(5001); // advances clock AND flushes microtasks
+
+    // At 4999ms the abort must NOT have fired — slow sheet still pending, no event yet
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(events.filter(e => e.type === 'css-inline')).toHaveLength(0);
+
+    // Cross the 5000ms boundary — abort fires, allSettled resolves
+    await vi.advanceTimersByTimeAsync(2);
     await promise;
 
     const ev = events.find(e => e.type === 'css-inline');
