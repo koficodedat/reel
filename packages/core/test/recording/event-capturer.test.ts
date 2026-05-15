@@ -170,6 +170,21 @@ describe('EventCapturer — SPA navigation', () => {
     }
   });
 
+  it('redacts URL params matching redactUrlParamsPattern RegExp', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { redactUrlParamsPattern: /^utm_/ } }));
+    capturer.install();
+    events.length = 0;
+
+    history.pushState({}, '', '/path?utm_source=google&utm_medium=cpc&other=ok');
+    const ev = events.find(e => e.type === 'navigation');
+    if (ev?.type === 'navigation') {
+      expect(ev.url).toContain('utm_source=%5BREDACTED%5D');
+      expect(ev.url).toContain('utm_medium=%5BREDACTED%5D');
+      expect(ev.url).toContain('other=ok');
+    }
+  });
+
   it('emits navigation pop on popstate', () => {
     window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
     const ev = events.find(e => e.type === 'navigation');

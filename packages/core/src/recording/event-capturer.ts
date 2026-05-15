@@ -2,11 +2,16 @@ import { nodeRegistry } from './node-registry.js';
 import { emit } from './emit.js';
 import type { SessionRecorderConfig } from '../config/types.js';
 
-function redactUrl(url: string, params: string[]): string {
+function redactUrl(url: string, params: string[], pattern?: RegExp): string {
   try {
     const u = new URL(url, location.href);
     for (const p of params) {
       if (u.searchParams.has(p)) u.searchParams.set(p, '[REDACTED]');
+    }
+    if (pattern) {
+      for (const key of Array.from(u.searchParams.keys())) {
+        if (pattern.test(key)) u.searchParams.set(key, '[REDACTED]');
+      }
     }
     return u.toString();
   } catch { return url; }
@@ -61,7 +66,7 @@ export class EventCapturer {
       self.prevPushState!.apply(history, args);
       const rawUrl = args[2];
       const url = typeof rawUrl === 'string'
-        ? redactUrl(rawUrl, self.config.privacy.redactUrlParams)
+        ? redactUrl(rawUrl, self.config.privacy.redactUrlParams, self.config.privacy.redactUrlParamsPattern)
         : location.href;
       emit({ type: 'navigation', url, method: 'push', ts: performance.now() });
     };
@@ -69,7 +74,7 @@ export class EventCapturer {
       self.prevReplaceState!.apply(history, args);
       const rawUrl = args[2];
       const url = typeof rawUrl === 'string'
-        ? redactUrl(rawUrl, self.config.privacy.redactUrlParams)
+        ? redactUrl(rawUrl, self.config.privacy.redactUrlParams, self.config.privacy.redactUrlParamsPattern)
         : location.href;
       emit({ type: 'navigation', url, method: 'replace', ts: performance.now() });
     };
