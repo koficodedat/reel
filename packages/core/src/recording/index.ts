@@ -2,6 +2,7 @@ import { CSSObserver } from './css-observer.js';
 import { DOMObserver } from './dom-observer.js';
 import { EventCapturer } from './event-capturer.js';
 import { takeSnapshot } from './snapshot.js';
+import { inlineStylesheets } from './stylesheet-inliner.js';
 import { emit } from './emit.js';
 import type { SessionRecorderConfig } from '../config/types.js';
 
@@ -17,8 +18,13 @@ export function installRecording(config: SessionRecorderConfig): void {
 
   // Snapshot before any observer installs: DOM walk pre-populates node registry,
   // so all subsequent mutation events reference already-known IDs.
-  const snapshotEvent = takeSnapshot(document.documentElement, config.privacy.blockSelectors);
-  emit(snapshotEvent);
+  try {
+    emit(takeSnapshot(document.documentElement, config.privacy.blockSelectors));
+  } catch { /* snapshot failed — observers still install to capture mutations */ }
+
+  // Fire-and-forget: parallel fetch of all <link rel="stylesheet"> hrefs.
+  // Emits css-inline event when fetches settle (≤ 5s). Never rejects.
+  inlineStylesheets(document.documentElement);
 
   cssObserver = new CSSObserver();
   domObserver = new DOMObserver(
