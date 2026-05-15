@@ -1,6 +1,5 @@
 import { createRecorder } from '../../src/index.js';
 import type { SessionRecorderConfigInput } from '../../src/index.js';
-import { encodeEvent } from '../../src/worker/serializer.js';
 
 declare global {
   interface Window {
@@ -21,6 +20,16 @@ declare global {
 window.__recorder = null;
 window.__currentWorker = null;
 
+function buildRawFrame(eventTypeId: number, flags: number, payload: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(8 + payload.byteLength);
+  const view = new DataView(frame.buffer);
+  view.setUint8(0, eventTypeId);
+  view.setUint8(1, flags);
+  view.setUint16(2, payload.byteLength, true);
+  frame.set(payload, 8);
+  return frame;
+}
+
 window.__testHooks = {
   async createAndStart(config: SessionRecorderConfigInput = {}) {
     window.__recorder = createRecorder(config);
@@ -37,7 +46,7 @@ window.__testHooks = {
 
   writeTestEvent(eventType: number): boolean {
     if (!window.__recorder) return false;
-    const data = encodeEvent(eventType, 0, new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
+    const data = buildRawFrame(eventType, 0, new Uint8Array([0xde, 0xad, 0xbe, 0xef]));
     return window.__recorder.writeEvent(data);
   },
 

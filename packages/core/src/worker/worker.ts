@@ -28,7 +28,7 @@ export function createProcessSlot(
 
 // Guard: only run worker bootstrap when executing inside a real Worker context.
 // Importing this module in tests (Node/jsdom) must not call postMessage / access self.
-if (typeof postMessage === 'function') {
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   postMessage({ type: 'ready' });
 
   self.onmessage = async (event: MessageEvent<InitMessage>) => {

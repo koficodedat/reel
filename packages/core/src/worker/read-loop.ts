@@ -2,7 +2,7 @@ import { HEAD, TAIL, STOP, SLOT_SIZE, FLAGS_OFFSET, PAYLOAD_LEN_OFFSET, PAYLOAD_
 import { freeSlab } from '../transport/slab.js';
 import { writeHeartbeat } from './heartbeat.js';
 
-export type SlotProcessor = (buf: Uint8Array) => Promise<unknown>;
+export type SlotProcessor = (buf: Uint8Array) => Promise<'ok' | 'skip' | void>;
 
 export async function readLoop(
   header: Int32Array,
