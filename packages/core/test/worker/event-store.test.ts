@@ -176,3 +176,21 @@ describe('EventStore — writeChunk failure', () => {
     spy.mockRestore(); // idempotent — safe to call twice
   });
 });
+
+describe('EventStore — flush() #closed guard', () => {
+  it('flush() is a no-op after close() sets #closed — prevents post-stoppedAt writes', async () => {
+    const idbModule = await import('../../src/storage/idb.js');
+    const writeSpy = vi.spyOn(idbModule, 'writeChunk');
+
+    const store = new EventStore(db, SESSION, { maxBytes: 1000, intervalMs: 60_000 });
+    store.append(new Uint8Array([0xde, 0xad]));
+    await store.close(); // flushes 0xde 0xad as chunk 0, then sets #closed, writes stoppedAt
+
+    writeSpy.mockClear(); // ignore writeChunk calls from close()
+
+    await store.flush(); // #closed guard must short-circuit without calling writeChunk
+
+    expect(writeSpy).not.toHaveBeenCalled();
+    writeSpy.mockRestore();
+  });
+});

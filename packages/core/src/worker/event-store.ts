@@ -66,7 +66,7 @@ export class EventStore {
   // Captures and resets the buffer, increments chunkIndex immediately (before the async
   // write) so a failed write still advances the index — next flush gets a fresh IDB key.
   async flush(): Promise<void> {
-    if (!this.#db || this.#bufferedBytes === 0) return;
+    if (!this.#db || this.#closed || this.#bufferedBytes === 0) return;
     const frames = this.#buffer;
     const byteLength = this.#bufferedBytes;
     this.#buffer = [];
@@ -85,11 +85,11 @@ export class EventStore {
   // Awaits any in-progress flush, then #initPromise (prevents stoppedAt race),
   // flushes remaining buffer, and writes stoppedAt. Timer is always cleared.
   async close(): Promise<void> {
-    this.#closed = true;
     if (this.#timer !== null) { clearInterval(this.#timer); this.#timer = null; }
     if (this.#flushing) await this.#flushing;
     await this.#initPromise;
-    await this.flush();
+    await this.flush();          // flush remaining buffer before marking closed
+    this.#closed = true;         // set after flush — future flush() calls return early
     if (this.#db) {
       const record: SessionHeader = { ...this.#session, stoppedAt: Date.now() };
       await upsertSession(this.#db, record).catch(() => {});
