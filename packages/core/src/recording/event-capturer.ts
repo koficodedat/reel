@@ -10,6 +10,7 @@ function redactUrl(url: string, params: string[], pattern?: RegExp): string {
     }
     if (pattern) {
       for (const key of Array.from(u.searchParams.keys())) {
+        pattern.lastIndex = 0;
         if (pattern.test(key)) u.searchParams.set(key, '[REDACTED]');
       }
     }
