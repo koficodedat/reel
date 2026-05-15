@@ -2,6 +2,9 @@
 // stop() unregisters the dispatcher — it does NOT remove the global patch.
 
 import type { RecordingEvent } from './recording/events.js';
+import type { SessionRecorderConfig } from './config/types.js';
+import { encode } from './transport/codec.js';
+import { writeSlot } from './transport/sab.js';
 
 export interface Dispatcher {
   active: boolean;
@@ -10,11 +13,19 @@ export interface Dispatcher {
 
 export const globalDispatchers = new Set<Dispatcher>();
 
-export function createDispatcher(): Dispatcher {
+export function createDispatcher(
+  header: Int32Array,
+  slots: Uint8Array,
+  capacity: number,
+  slabHeader: Int32Array,
+  slabData: Uint8Array,
+  onOverflow: SessionRecorderConfig['eventQueue']['onOverflow'],
+): Dispatcher {
   const dispatcher: Dispatcher = {
     active: true,
-    record(_event: RecordingEvent): void {
-      // Stub: Phase 1.3 replaces with binary encode → writeSlot / mcBuffer.writeEvent
+    record(event: RecordingEvent): void {
+      if (!this.active) return;
+      writeSlot(header, slots, encode(event), capacity, slabHeader, slabData, onOverflow);
     },
   };
   globalDispatchers.add(dispatcher);

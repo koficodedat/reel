@@ -155,7 +155,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (state === 'starting') return startPromise!;
     assertTransition(state, 'starting');
     state = 'starting';
-    dispatcher = createDispatcher();
 
     startPromise = (async () => {
       const strategy = buildStrategy();
@@ -180,6 +179,13 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         const slabViews = createSlabViews(sab2);
         slabHeader = slabViews.slabHeader;
         slabData   = slabViews.slabData;
+
+        // Create dispatcher now that SAB views are ready — events flow into the ring buffer
+        dispatcher = createDispatcher(
+          header, slots, cfg.eventQueue.capacity,
+          slabHeader, slabData,
+          cfg.eventQueue.onOverflow,
+        );
 
         worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity });
 
