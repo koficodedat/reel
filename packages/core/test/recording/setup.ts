@@ -1,3 +1,5 @@
+import 'fake-indexeddb/auto';
+
 // JSDOM does not implement PointerEvent — polyfill it so event-capturer tests work.
 if (typeof globalThis.PointerEvent === 'undefined') {
   class PointerEventPolyfill extends MouseEvent {

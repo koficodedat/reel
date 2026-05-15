@@ -16,6 +16,12 @@ import { resolveConfig } from './config/resolve.js';
 import { isSSR, NoOpRecorder } from './no-op-recorder.js';
 import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
 import { installRecording, uninstallRecording } from './recording/index.js';
+import { ShadowBuffer } from './recording/shadow-buffer.js';
+import { UnloadHandler } from './recording/unload-handler.js';
+import { encode } from './transport/codec.js';
+import { PAYLOAD_OFFSET } from './transport/sab-constants.js';
+import { openDB, getLastChunkIndex, writeChunk } from './storage/idb.js';
+import type { RecordingEvent } from './recording/events.js';
 
 export type { RecorderState };
 
@@ -56,6 +62,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
   let discardPromise: Promise<void> | null = null;
+  let shadowBuffer: ShadowBuffer | null = null;
+  let unloadHandler: UnloadHandler | null = null;
   let isRespawning = false;
   let respawnCount = 0;
   let totalEvents = 0;
@@ -216,9 +224,58 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         };
       }
 
+      // ── Recovery scan (runs on both SAB and MC paths) ────────────────────
+      let recoveryKeys: string[];
+      try {
+        recoveryKeys = Object.keys(localStorage).filter(k => k.startsWith('sr-recovery-'));
+      } catch {
+        recoveryKeys = []; // localStorage unavailable (Safari private mode)
+      }
+
+      if (recoveryKeys.length > 0) {
+        const recoveryDb = await openDB().catch(() => null);
+        if (recoveryDb !== null) {
+          for (const key of recoveryKeys) {
+            let raw: string | null = null;
+            try { raw = localStorage.getItem(key); } catch { /* unavailable */ }
+            localStorage.removeItem(key); // always remove first; no retry on IDB failure
+            if (!raw) continue;
+            try {
+              const { sessionId: recoveredSessionId, events } = JSON.parse(raw) as {
+                sessionId: string;
+                events: RecordingEvent[];
+              };
+              const lastIndex = await getLastChunkIndex(recoveryDb, recoveredSessionId);
+              const nextIndex = lastIndex + 1;
+              const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
+              const byteLength = payloads.reduce((n, p) => n + p.byteLength, 0);
+              const data = new Uint8Array(byteLength);
+              let offset = 0;
+              for (const p of payloads) { data.set(p, offset); offset += p.byteLength; }
+              await writeChunk(recoveryDb, recoveredSessionId, nextIndex, data);
+            } catch { /* corrupted JSON or IDB failure — key already removed */ }
+          }
+          recoveryDb.close();
+        }
+        // If recoveryDb === null: markers remain for retry on next start().
+      }
+
+      // ── ShadowBuffer + installRecording + UnloadHandler ──────────────────
       assertTransition(state, 'recording');
       state = 'recording';
-      installRecording(cfg);
+
+      if (transport === 'sab' && typeof document !== 'undefined') {
+        shadowBuffer = new ShadowBuffer(); // self-registers; receives and evicts snapshot
+      }
+
+      installRecording(cfg); // EventCapturer registers visibilitychange here
+
+      if (transport === 'sab' && typeof document !== 'undefined') {
+        unloadHandler = new UnloadHandler();
+        unloadHandler.install(sessionId!, cfg, shadowBuffer!, spawnResult!.worker);
+        // UnloadHandler registers visibilitychange AFTER EventCapturer → correct AT_TARGET order
+      }
+
       startPromise = null;
     })();
 
@@ -234,6 +291,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     assertTransition(state, 'stopping');
 
     heartbeatMonitor?.stop();
+    unloadHandler?.uninstall();   // synchronous; removes pagehide/visibilitychange listeners
+    shadowBuffer?.dispose();      // synchronous; removes from globalDispatchers
     uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
     state = 'stopping';
@@ -263,6 +322,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     heartbeatMonitor?.stop();
+    unloadHandler?.uninstall();   // prevents discarded events reaching localStorage on pagehide
+    shadowBuffer?.dispose();
     uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
     state = 'discarding';

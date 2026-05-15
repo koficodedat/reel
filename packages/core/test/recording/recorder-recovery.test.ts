@@ -1,0 +1,165 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createRecorder } from '../../src/recorder.js';
+import { openDB, writeChunk, readSessionChunks, getLastChunkIndex } from '../../src/storage/idb.js';
+import { encode } from '../../src/transport/codec.js';
+import { PAYLOAD_OFFSET } from '../../src/transport/sab-constants.js';
+import type { PointerEvent_ } from '../../src/recording/events.js';
+
+// Force real recorder (not no-op SSR stub)
+vi.mock('../../src/no-op-recorder.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../src/no-op-recorder.js')>();
+  return { ...mod, isSSR: () => false };
+});
+
+const pointerEvent: PointerEvent_ = {
+  type: 'pointer', kind: 'pointerdown', targetNodeId: 7, retargeted: false, ts: 200,
+};
+
+function makeReadyWorker() {
+  const w = {
+    terminate: vi.fn(),
+    onerror: null as ((e: ErrorEvent) => void) | null,
+    onmessage: null as ((e: MessageEvent) => void) | null,
+    postMessage: vi.fn(),
+    dispatchReady() {
+      this.onmessage?.({ data: { type: 'ready' } } as MessageEvent);
+    },
+  };
+  return w;
+}
+
+async function startRecorder(w: ReturnType<typeof makeReadyWorker>) {
+  const recorder = createRecorder({
+    worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+  });
+  const startP = recorder.start();
+  w.dispatchReady();
+  await startP;
+  return recorder;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(async () => {
+  localStorage.clear();
+  vi.restoreAllMocks();
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase('reel');
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+  });
+});
+
+describe('recovery scan — fast path (no markers)', () => {
+  it('does not write to IDB when no sr-recovery markers exist', async () => {
+    const idbModule = await import('../../src/storage/idb.js');
+    const writeSpy = vi.spyOn(idbModule, 'writeChunk');
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    // No markers → the scan's `if (recoveryKeys.length > 0)` block is skipped entirely.
+    // writeChunk must not have been called by the recovery path.
+    expect(writeSpy).not.toHaveBeenCalled();
+    writeSpy.mockRestore();
+  });
+});
+
+describe('recovery scan — marker present', () => {
+  it('parses marker, writes chunk to IDB, removes marker from localStorage', async () => {
+    // Seed a recovery marker
+    const sessionId = 'recovered-session-1';
+    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    // Marker must be removed
+    expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBeNull();
+
+    // Chunk must be written to IDB
+    const db = await openDB();
+    const chunks = await readSessionChunks(db, sessionId);
+    db.close();
+    expect(chunks).toHaveLength(1);
+
+    // Chunk content must be the payload slice of the re-encoded event
+    const expected = encode(pointerEvent).subarray(PAYLOAD_OFFSET);
+    expect(Array.from(chunks[0]!)).toEqual(Array.from(expected));
+  });
+
+  it('writes recovery chunk after existing chunks (nextIndex = lastIndex + 1)', async () => {
+    const sessionId = 'recovered-session-2';
+
+    // Pre-seed IDB with two chunks (simulating worker flush before crash)
+    const db = await openDB();
+    await writeChunk(db, sessionId, 0, new Uint8Array([0xaa]));
+    await writeChunk(db, sessionId, 1, new Uint8Array([0xbb]));
+    db.close();
+
+    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    const db2 = await openDB();
+    const lastIndex = await getLastChunkIndex(db2, sessionId);
+    db2.close();
+    expect(lastIndex).toBe(2); // chunk 2 = recovery chunk appended after 0 and 1
+  });
+});
+
+describe('recovery scan — corrupted marker', () => {
+  it('removes corrupted JSON marker and skips it without throwing', async () => {
+    localStorage.setItem('sr-recovery-bad-sess', 'not-valid-json{{');
+
+    const w = makeReadyWorker();
+    await expect(startRecorder(w)).resolves.toBeDefined(); // resolves without throwing
+
+    expect(localStorage.getItem('sr-recovery-bad-sess')).toBeNull();
+  });
+});
+
+describe('recovery scan — openDB failure', () => {
+  it('leaves marker in localStorage when openDB fails (retry on next start)', async () => {
+    const sessionId = 'retry-session';
+    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const idbModule = await import('../../src/storage/idb.js');
+    vi.spyOn(idbModule, 'openDB').mockRejectedValueOnce(new Error('IDB unavailable'));
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    // Marker must still be present — openDB failed so removeItem was never called
+    expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBe(marker);
+  });
+});
+
+describe('recovery scan — multiple markers', () => {
+  it('processes multiple markers independently, each written to their own sessionId', async () => {
+    const sessA = 'multi-session-a';
+    const sessB = 'multi-session-b';
+    localStorage.setItem(`sr-recovery-${sessA}`, JSON.stringify({ sessionId: sessA, interruptedAt: Date.now(), events: [pointerEvent] }));
+    localStorage.setItem(`sr-recovery-${sessB}`, JSON.stringify({ sessionId: sessB, interruptedAt: Date.now(), events: [pointerEvent] }));
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    expect(localStorage.getItem(`sr-recovery-${sessA}`)).toBeNull();
+    expect(localStorage.getItem(`sr-recovery-${sessB}`)).toBeNull();
+
+    const db = await openDB();
+    const chunksA = await readSessionChunks(db, sessA);
+    const chunksB = await readSessionChunks(db, sessB);
+    db.close();
+
+    expect(chunksA).toHaveLength(1);
+    expect(chunksB).toHaveLength(1);
+  });
+});
