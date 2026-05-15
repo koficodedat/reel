@@ -280,6 +280,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return recorder;
   }
 
+  // Expects a pre-encoded Uint8Array (output of encode()), not a RecordingEvent object.
   function writeEvent(data: Uint8Array): boolean {
     if (state !== 'recording' || !(dispatcher?.active)) return false;
     if (transport === 'sab' && header !== null && slots !== null && slabHeader !== null && slabData !== null) {

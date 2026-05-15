@@ -4,7 +4,7 @@ import { createSABViews, readSlotHeader } from '../../src/transport/sab.js';
 import { createSlabViews } from '../../src/transport/slab.js';
 import { decode } from '../../src/transport/codec.js';
 import {
-  HEAD, TAIL,
+  TAIL,
   HEADER_BYTE_SIZE, SLOT_SIZE,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
   PAYLOAD_OFFSET, FLAG_IS_SLAB_PTR,
@@ -60,13 +60,17 @@ describe('createDispatcher: record() writes to SAB', () => {
     d.record(pointer);
     d.record(second);
 
+    const events = [pointer, second];
     for (let i = 0; i < 2; i++) {
       const slotHeader = readSlotHeader(slots, i);
       const payloadLen = slotHeader.payloadLen;
       const base = i * SLOT_SIZE + PAYLOAD_OFFSET;
       const payload = slots.subarray(base, base + payloadLen);
       const decoded = decode(payload);
-      expect(decoded.type).toBe('pointer');
+      const expected = events[i]!;
+      if (decoded.type !== 'pointer') throw new Error('wrong type');
+      if (expected.type !== 'pointer') throw new Error('expected not pointer');
+      expect(decoded.targetNodeId).toBe(expected.targetNodeId);
     }
     removeDispatcher(d);
   });
