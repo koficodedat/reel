@@ -1,0 +1,77 @@
+export interface SessionHeader {
+  sessionId:  string;
+  startedAt:  number;
+  url:        string;
+  stoppedAt?: number;
+}
+
+const DB_NAME = 'reel';
+const DB_VERSION = 1;
+
+export function openDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains('sessions')) {
+        db.createObjectStore('sessions', { keyPath: 'sessionId' });
+      }
+      if (!db.objectStoreNames.contains('chunks')) {
+        const store = db.createObjectStore('chunks', { keyPath: ['sessionId', 'chunkIndex'] });
+        store.createIndex('by_session', 'sessionId', { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function upsertSession(db: IDBDatabase, record: SessionHeader): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readwrite');
+    const req = tx.objectStore('sessions').put(record);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function writeChunk(
+  db: IDBDatabase,
+  sessionId: string,
+  chunkIndex: number,
+  data: Uint8Array,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chunks', 'readwrite');
+    const req = tx.objectStore('chunks').put({ sessionId, chunkIndex, data });
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function readSessionChunks(
+  db: IDBDatabase,
+  sessionId: string,
+): Promise<Uint8Array[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chunks', 'readonly');
+    const req = tx.objectStore('chunks').index('by_session').getAll(sessionId);
+    req.onsuccess = () => {
+      const records = req.result as Array<{ sessionId: string; chunkIndex: number; data: Uint8Array }>;
+      resolve(records.map(r => r.data));
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function listSessions(db: IDBDatabase): Promise<SessionHeader[]> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readonly');
+    const req = tx.objectStore('sessions').getAll();
+    req.onsuccess = () => {
+      const records = (req.result as SessionHeader[]).slice().sort((a, b) => b.startedAt - a.startedAt);
+      resolve(records);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
