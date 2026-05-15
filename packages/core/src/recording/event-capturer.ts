@@ -10,9 +10,9 @@ function redactUrl(url: string, params: string[], pattern?: RegExp): string {
       if (u.searchParams.has(p)) u.searchParams.set(p, '[REDACTED]');
     }
     if (pattern) {
-      const p = new RegExp(pattern.source, pattern.flags);
+      const p = new RegExp(pattern.source, pattern.flags); // clone to avoid mutating caller's object
       for (const key of Array.from(u.searchParams.keys())) {
-        p.lastIndex = 0;
+        p.lastIndex = 0; // reset per-iteration: g/y flags advance lastIndex after a match
         if (p.test(key)) u.searchParams.set(key, '[REDACTED]');
       }
     }
