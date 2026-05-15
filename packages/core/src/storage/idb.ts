@@ -78,3 +78,18 @@ export function listSessions(db: IDBDatabase): Promise<SessionHeader[]> {
     req.onerror = () => reject(req.error);
   });
 }
+
+export function getLastChunkIndex(db: IDBDatabase, sessionId: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chunks', 'readonly');
+    // by_session index key is the plain sessionId string (not compound).
+    // cursor.primaryKey gives the store compound key [sessionId, chunkIndex].
+    const range = IDBKeyRange.only(sessionId);
+    const req = tx.objectStore('chunks').index('by_session').openKeyCursor(range, 'prev');
+    req.onsuccess = () => {
+      const cursor = req.result;
+      resolve(cursor ? (cursor.primaryKey as [string, number])[1] : -1);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}

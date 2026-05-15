@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions } from '../../src/storage/idb.js';
+import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions, getLastChunkIndex } from '../../src/storage/idb.js';
 import type { SessionHeader } from '../../src/storage/idb.js';
 
 let db: IDBDatabase;
@@ -74,5 +74,36 @@ describe('listSessions', () => {
     await upsertSession(db, { sessionId: 'c', startedAt: 2000, url: 'https://c.com' });
     const sessions = await listSessions(db);
     expect(sessions.map(s => s.sessionId)).toEqual(['b', 'c', 'a']);
+  });
+});
+
+describe('getLastChunkIndex', () => {
+  it('returns -1 for a session with no chunks', async () => {
+    const result = await getLastChunkIndex(db, 'no-chunks-session');
+    expect(result).toBe(-1);
+  });
+
+  it('returns the highest chunkIndex when multiple chunks exist', async () => {
+    await writeChunk(db, 'sess-1', 0, new Uint8Array([1]));
+    await writeChunk(db, 'sess-1', 1, new Uint8Array([2]));
+    await writeChunk(db, 'sess-1', 2, new Uint8Array([3]));
+    const result = await getLastChunkIndex(db, 'sess-1');
+    expect(result).toBe(2);
+  });
+
+  it('works correctly with non-contiguous indices', async () => {
+    await writeChunk(db, 'sess-1', 0, new Uint8Array([1]));
+    await writeChunk(db, 'sess-1', 1, new Uint8Array([2]));
+    await writeChunk(db, 'sess-1', 5, new Uint8Array([3]));
+    const result = await getLastChunkIndex(db, 'sess-1');
+    expect(result).toBe(5);
+  });
+
+  it('is isolated per session: other sessions do not affect the result', async () => {
+    await writeChunk(db, 'sess-a', 0, new Uint8Array([1]));
+    await writeChunk(db, 'sess-a', 10, new Uint8Array([2]));
+    await writeChunk(db, 'sess-b', 3, new Uint8Array([3]));
+    expect(await getLastChunkIndex(db, 'sess-a')).toBe(10);
+    expect(await getLastChunkIndex(db, 'sess-b')).toBe(3);
   });
 });
