@@ -28,8 +28,15 @@ export type FullSnapshotEvent = {
   viewportHeight: number;      // window.innerHeight
 };
 
+export type CSSInlineEvent = {
+  type: 'css-inline';
+  sheets: Array<{ href: string; cssText: string }>; // successfully-fetched sheets only
+  ts: number;
+};
+
 export type RecordingEvent =
   | FullSnapshotEvent
+  | CSSInlineEvent
   | NodeAddedEvent | NodeRemovedEvent | AttrChangeEvent | CharDataEvent
   | PointerEvent_ | KeyboardEvent_ | InputEvent_ | FocusEvent_ | ScrollEvent_
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
