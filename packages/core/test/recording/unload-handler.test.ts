@@ -1,0 +1,172 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { UnloadHandler } from '../../src/recording/unload-handler.js';
+import type { SessionRecorderConfig } from '../../src/config/types.js';
+import { resolveConfig } from '../../src/config/resolve.js';
+
+function makeConfig(endpoint?: string): SessionRecorderConfig {
+  return resolveConfig(endpoint ? { storage: { remote: { endpoint } } } : {});
+}
+
+function makeShadowBuffer(events: unknown[] = []) {
+  return { drain: vi.fn(() => [...events]) };
+}
+
+function makeWorker() {
+  return { postMessage: vi.fn() };
+}
+
+function dispatchPagehide(persisted: boolean): void {
+  const e = new Event('pagehide') as Event & { persisted: boolean };
+  Object.defineProperty(e, 'persisted', { value: persisted });
+  window.dispatchEvent(e);
+}
+
+function dispatchVisibilityChange(hidden: boolean): void {
+  Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+beforeEach(() => {
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    sendBeacon: vi.fn(() => true),
+  });
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe('UnloadHandler — pagehide (persisted)', () => {
+  it('returns early without writing localStorage when persisted === true', () => {
+    const handler = new UnloadHandler();
+    const buf = makeShadowBuffer([{ type: 'pointer' }]);
+    handler.install('sess-1', makeConfig(), buf as any, makeWorker() as any);
+
+    dispatchPagehide(true);
+
+    expect(localStorage.getItem('sr-recovery-sess-1')).toBeNull();
+    expect(buf.drain).not.toHaveBeenCalled();
+    handler.uninstall();
+  });
+});
+
+describe('UnloadHandler — pagehide (not persisted, empty buffer)', () => {
+  it('writes nothing to localStorage when shadow buffer is empty', () => {
+    const handler = new UnloadHandler();
+    const buf = makeShadowBuffer([]);
+    handler.install('sess-1', makeConfig(), buf as any, makeWorker() as any);
+
+    dispatchPagehide(false);
+
+    expect(localStorage.getItem('sr-recovery-sess-1')).toBeNull();
+    handler.uninstall();
+  });
+});
+
+describe('UnloadHandler — pagehide (not persisted, events present)', () => {
+  it('writes localStorage marker with correct sessionId and events', () => {
+    const handler = new UnloadHandler();
+    const events = [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100 }];
+    const buf = makeShadowBuffer(events);
+    handler.install('sess-abc', makeConfig(), buf as any, makeWorker() as any);
+
+    dispatchPagehide(false);
+
+    const raw = localStorage.getItem('sr-recovery-sess-abc');
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!);
+    expect(parsed.sessionId).toBe('sess-abc');
+    expect(parsed.events).toEqual(events);
+    expect(typeof parsed.interruptedAt).toBe('number');
+    handler.uninstall();
+  });
+
+  it('calls sendBeacon only when config.storage.remote?.endpoint is set', () => {
+    const handlerWith = new UnloadHandler();
+    const buf1 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
+    handlerWith.install('s1', makeConfig('https://api.example.com/collect'), buf1 as any, null);
+    dispatchPagehide(false);
+    expect(navigator.sendBeacon).toHaveBeenCalledWith(
+      'https://api.example.com/collect',
+      expect.any(Blob),
+    );
+    handlerWith.uninstall();
+
+    (navigator.sendBeacon as ReturnType<typeof vi.fn>).mockClear();
+
+    const handlerWithout = new UnloadHandler();
+    const buf2 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 2 }]);
+    handlerWithout.install('s2', makeConfig(), buf2 as any, null);
+    dispatchPagehide(false);
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    handlerWithout.uninstall();
+  });
+
+  it('swallows QuotaExceededError from localStorage.setItem; sendBeacon still attempted', () => {
+    const handler = new UnloadHandler();
+    const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
+    handler.install('sess-q', makeConfig('https://api.example.com/collect'), buf as any, null);
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('QuotaExceededError');
+    });
+
+    expect(() => dispatchPagehide(false)).not.toThrow();
+    expect(navigator.sendBeacon).toHaveBeenCalled(); // still attempted despite localStorage failure
+    handler.uninstall();
+  });
+
+  it('postMessage is not called when worker is null', () => {
+    const handler = new UnloadHandler();
+    const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
+    expect(() => {
+      handler.install('sess-null-w', makeConfig(), buf as any, null);
+      dispatchPagehide(false);
+    }).not.toThrow();
+    handler.uninstall();
+  });
+});
+
+describe('UnloadHandler — visibilitychange', () => {
+  it('posts { type: "flush" } to the worker when document becomes hidden', () => {
+    const handler = new UnloadHandler();
+    const worker = makeWorker();
+    handler.install('sess-v', makeConfig(), makeShadowBuffer() as any, worker as any);
+
+    dispatchVisibilityChange(true);
+
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: 'flush' });
+    handler.uninstall();
+  });
+
+  it('does not post when document is not hidden', () => {
+    const handler = new UnloadHandler();
+    const worker = makeWorker();
+    handler.install('sess-v', makeConfig(), makeShadowBuffer() as any, worker as any);
+
+    dispatchVisibilityChange(false);
+
+    expect(worker.postMessage).not.toHaveBeenCalled();
+    handler.uninstall();
+  });
+});
+
+describe('UnloadHandler — uninstall()', () => {
+  it('removes all listeners so pagehide and visibilitychange no longer fire callbacks', () => {
+    const handler = new UnloadHandler();
+    const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
+    const worker = makeWorker();
+    handler.install('sess-u', makeConfig(), buf as any, worker as any);
+
+    handler.uninstall();
+
+    dispatchPagehide(false);
+    dispatchVisibilityChange(true);
+
+    expect(localStorage.getItem('sr-recovery-sess-u')).toBeNull();
+    expect(worker.postMessage).not.toHaveBeenCalled();
+  });
+});
