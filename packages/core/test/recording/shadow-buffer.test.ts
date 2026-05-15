@@ -58,7 +58,7 @@ describe('ShadowBuffer — eviction', () => {
     buf.record(pointerEvent); // second record evicts first (byteEstimate > maxBytes after push)
     const events = buf.drain();
     // After eviction the buf holds only what fits; the first event was evicted
-    expect(events.length).toBeLessThanOrEqual(1);
+    expect(events.length).toBe(1);
     buf.dispose();
   });
 
@@ -82,6 +82,26 @@ describe('ShadowBuffer — eviction', () => {
     // Exactly 2 calls: one per record(), not 4 (which would indicate re-stringify on eviction)
     expect(spy).toHaveBeenCalledTimes(2);
     spy.mockRestore();
+    buf.dispose();
+  });
+
+  it('evicts in FIFO order: oldest events removed first', () => {
+    const eventA = { type: 'pointer', kind: 'pointerdown' as const, targetNodeId: 1, retargeted: false, ts: 1 };
+    const eventB = { type: 'pointer', kind: 'pointerdown' as const, targetNodeId: 2, retargeted: false, ts: 2 };
+    const eventC = { type: 'pointer', kind: 'pointerdown' as const, targetNodeId: 3, retargeted: false, ts: 3 };
+
+    // Set maxBytes to hold exactly 2 events
+    const singleSize = JSON.stringify(eventA).length;
+    const buf = new ShadowBuffer(singleSize * 2);
+
+    buf.record(eventA); // [A]
+    buf.record(eventB); // [A, B]
+    buf.record(eventC); // [A, B, C] → byteEstimate = 3*singleSize > 2*singleSize → evict A → [B, C]
+
+    const events = buf.drain();
+    expect(events).toHaveLength(2);
+    expect(events[0]).toBe(eventB); // A was evicted (oldest)
+    expect(events[1]).toBe(eventC);
     buf.dispose();
   });
 });
