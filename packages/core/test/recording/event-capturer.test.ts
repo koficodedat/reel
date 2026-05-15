@@ -374,6 +374,7 @@ describe('EventCapturer — clipboard events', () => {
     input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: dt }));
 
     const ev = events.find(e => e.type === 'clipboard');
+    expect(ev).toBeDefined();
     if (ev?.type === 'clipboard') expect(ev.content).toBe('pasted text');
   });
 });
@@ -405,6 +406,7 @@ describe('EventCapturer — drag events', () => {
     div.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
 
     const ev = events.find(e => e.type === 'drag');
+    expect(ev).toBeDefined();
     if (ev?.type === 'drag') expect(ev.content).toBe('dragged text');
   });
 });
