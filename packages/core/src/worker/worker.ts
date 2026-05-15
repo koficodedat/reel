@@ -13,6 +13,8 @@ interface InitMessage {
   sab2:      SharedArrayBuffer;
   capacity:  number;
   sessionId: string;
+  startedAt: number;
+  url:       string;
 }
 
 export function createProcessSlot(
@@ -38,11 +40,11 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
 
   self.onmessage = async (event: MessageEvent<InitMessage>) => {
     if (event.data.type !== 'init') return;
-    const { sab, sab2, capacity, sessionId } = event.data;
+    const { sab, sab2, capacity, sessionId, startedAt, url } = event.data;
     const { header, slots } = createSABViews(sab, capacity);
     const { slabHeader, slabData } = createSlabViews(sab2);
     const db = await openDB().catch(() => null);
-    const store = new EventStore(db, { sessionId, startedAt: Date.now(), url: location.href });
+    const store = new EventStore(db, { sessionId, startedAt, url });
     const processSlot = createProcessSlot(store, (_event: RecordingEvent): void => { /* future real-time hook */ });
     await readLoop(header, slots, capacity, processSlot, slabHeader, slabData);
     await store.close();

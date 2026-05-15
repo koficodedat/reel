@@ -403,4 +403,73 @@ describe('recorder — sessionId threading', () => {
     workers[1]!.dispatchStopped();
     await stopP;
   });
+
+  it('start() includes startedAt as a number in the SAB init message', async () => {
+    const workers: ReturnType<typeof makeReadyWorker>[] = [];
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => {
+          const w = makeReadyWorker();
+          workers.push(w);
+          return w as unknown as Worker;
+        },
+      },
+    });
+
+    const startP = recorder.start();
+    workers[0]!.dispatchReady();
+    await startP;
+
+    const initCall = workers[0]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    );
+    const msg = initCall![0] as { startedAt?: unknown; url?: unknown };
+    expect(typeof msg.startedAt).toBe('number');
+    expect((msg.startedAt as number)).toBeGreaterThan(0);
+    expect(typeof msg.url).toBe('string');
+
+    const stopP = recorder.stop();
+    workers[0]!.dispatchStopped();
+    await stopP;
+  });
+
+  it('respawned worker receives the same startedAt and url as the original', async () => {
+    const workers: ReturnType<typeof makeReadyWorker>[] = [];
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => {
+          const w = makeReadyWorker();
+          workers.push(w);
+          return w as unknown as Worker;
+        },
+        maxRespawns: 1,
+      },
+    });
+
+    const startP = recorder.start();
+    workers[0]!.dispatchReady();
+    await startP;
+
+    const firstInit = workers[0]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    )![0] as { startedAt: number; url: string };
+
+    workers[0]!.onerror?.({} as ErrorEvent);
+    await Promise.resolve();
+    workers[1]!.dispatchReady();
+    await Promise.resolve();
+
+    const secondInit = workers[1]!.postMessage.mock.calls.find(
+      (call) => (call[0] as { type: string }).type === 'init',
+    )![0] as { startedAt: number; url: string };
+
+    expect(secondInit.startedAt).toBe(firstInit.startedAt);
+    expect(secondInit.url).toBe(firstInit.url);
+
+    const stopP = recorder.stop();
+    workers[1]!.dispatchStopped();
+    await stopP;
+  });
 });
