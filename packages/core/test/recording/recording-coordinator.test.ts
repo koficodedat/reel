@@ -146,6 +146,7 @@ describe('Recording coordinator — css-inline', () => {
     // The global beforeEach already called installRecording (refCount → 1).
     // We must uninstall first so we can stub fetch before re-installing.
     uninstallRecording(); // 1 → 0
+    events.length = 0;    // clear noise from global beforeEach's full-snapshot
 
     const link = document.createElement('link') as HTMLLinkElement;
     link.setAttribute('rel', 'stylesheet');
@@ -167,6 +168,7 @@ describe('Recording coordinator — css-inline', () => {
     if (ev?.type === 'css-inline') {
       expect(ev.sheets).toHaveLength(1);
       expect(ev.sheets[0]!.href).toBe('https://example.com/styles.css');
+      expect(ev.sheets[0]!.cssText).toBe('.body { color: red }');
     }
 
     document.head.removeChild(link);
@@ -176,6 +178,7 @@ describe('Recording coordinator — css-inline', () => {
 
   it('does not emit css-inline when all fetches fail', async () => {
     uninstallRecording(); // 1 → 0
+    events.length = 0;    // clear noise from global beforeEach's full-snapshot
 
     const link = document.createElement('link') as HTMLLinkElement;
     link.setAttribute('rel', 'stylesheet');
@@ -188,6 +191,7 @@ describe('Recording coordinator — css-inline', () => {
 
     await new Promise(resolve => setTimeout(resolve, 0));
 
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
     expect(events.filter(e => e.type === 'css-inline')).toHaveLength(0);
 
     document.head.removeChild(link);
