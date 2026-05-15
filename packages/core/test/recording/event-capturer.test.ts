@@ -212,3 +212,79 @@ describe('EventCapturer — uninstall', () => {
     history.pushState = originalPushState; // ensure restored
   });
 });
+
+describe('EventCapturer — maskInputs', () => {
+  it('emits *** for text input when maskInputs: true', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { maskInputs: true } }));
+    capturer.install();
+    events.length = 0;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'secret';
+    document.body.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('***');
+  });
+
+  it('emits raw value for text input when maskInputs: false', () => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'visible';
+    document.body.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    if (ev?.type === 'input') expect(ev.value).toBe('visible');
+  });
+
+  it('always masks password inputs regardless of maskInputs setting', () => {
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.value = 'hunter2';
+    document.body.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    if (ev?.type === 'input') expect(ev.value).toBe('***');
+  });
+
+  it('masks element matching maskSelectors even when maskInputs: false', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { maskInputs: false, maskSelectors: ['[data-sensitive]'] } }));
+    capturer.install();
+    events.length = 0;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = 'hidden';
+    input.setAttribute('data-sensitive', '');
+    document.body.appendChild(input);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    if (ev?.type === 'input') expect(ev.value).toBe('***');
+  });
+
+  it('does not mask select value when maskInputs: true', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { maskInputs: true } }));
+    capturer.install();
+    events.length = 0;
+
+    const sel = document.createElement('select');
+    const opt = document.createElement('option');
+    opt.value = 'choice-a';
+    sel.appendChild(opt);
+    sel.value = 'choice-a';
+    document.body.appendChild(sel);
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    if (ev?.type === 'input') expect(ev.value).toBe('choice-a');
+  });
+});

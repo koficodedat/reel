@@ -103,10 +103,18 @@ export class EventCapturer {
     emit({ type: 'keyboard', kind: ke.type as 'keydown' | 'keyup', key: ke.key, ts: ke.timeStamp });
   };
 
+  private isMasked(target: Element): boolean {
+    if (target instanceof HTMLInputElement && target.type === 'password') return true;
+    if (this.config.privacy.maskSelectors.some(sel => {
+      try { return target.matches(sel); } catch { return false; }
+    })) return true;
+    return this.config.privacy.maskInputs && !(target instanceof HTMLSelectElement);
+  }
+
   private handleInput = (e: Event): void => {
     const target = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!target) return;
-    const value = target.value ?? '';
+    const value = this.isMasked(target) ? '***' : (target.value ?? '');
     emit({ type: 'input', targetNodeId: nodeRegistry.getId(target), value, ts: (e as InputEvent).timeStamp });
   };
 
