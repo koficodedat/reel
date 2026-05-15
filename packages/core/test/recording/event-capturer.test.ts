@@ -232,6 +232,7 @@ describe('EventCapturer — maskInputs', () => {
   });
 
   it('emits raw value for text input when maskInputs: false', () => {
+    events.length = 0;
     const input = document.createElement('input');
     input.type = 'text';
     input.value = 'visible';
@@ -239,7 +240,24 @@ describe('EventCapturer — maskInputs', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
 
     const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
     if (ev?.type === 'input') expect(ev.value).toBe('visible');
+  });
+
+  it('masks textarea value when maskInputs: true', () => {
+    capturer.uninstall();
+    capturer = new EventCapturer(resolveConfig({ privacy: { maskInputs: true } }));
+    capturer.install();
+    events.length = 0;
+
+    const ta = document.createElement('textarea');
+    ta.value = 'private note';
+    document.body.appendChild(ta);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('***');
   });
 
   it('always masks password inputs regardless of maskInputs setting', () => {
