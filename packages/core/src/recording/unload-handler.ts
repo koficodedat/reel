@@ -18,10 +18,10 @@ export class UnloadHandler {
     this.on(window, 'pagehide', (e: Event) => {
       if ((e as PageTransitionEvent).persisted) return;
 
-      worker?.postMessage({ type: 'flush' });
       const events = shadowBuffer.drain();
       if (events.length === 0) return;
 
+      worker?.postMessage({ type: 'flush' });
       const json = JSON.stringify({ sessionId, interruptedAt: Date.now(), events });
       try { localStorage.setItem(`sr-recovery-${sessionId}`, json); } catch { /* QuotaExceededError */ }
       if (config.storage.remote?.endpoint) {
