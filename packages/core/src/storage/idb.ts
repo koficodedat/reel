@@ -29,9 +29,10 @@ export function openDB(): Promise<IDBDatabase> {
 export function upsertSession(db: IDBDatabase, record: SessionHeader): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('sessions', 'readwrite');
-    const req = tx.objectStore('sessions').put(record);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.objectStore('sessions').put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -43,9 +44,10 @@ export function writeChunk(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction('chunks', 'readwrite');
-    const req = tx.objectStore('chunks').put({ sessionId, chunkIndex, data });
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.objectStore('chunks').put({ sessionId, chunkIndex, data });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
@@ -58,6 +60,7 @@ export function readSessionChunks(
     const req = tx.objectStore('chunks').index('by_session').getAll(sessionId);
     req.onsuccess = () => {
       const records = req.result as Array<{ sessionId: string; chunkIndex: number; data: Uint8Array }>;
+      records.sort((a, b) => a.chunkIndex - b.chunkIndex);
       resolve(records.map(r => r.data));
     };
     req.onerror = () => reject(req.error);
