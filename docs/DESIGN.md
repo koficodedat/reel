@@ -81,8 +81,8 @@
 │                    └──────┬───────┘                             │
 │                           │  ▲                                  │
 │                  ┌────────▼──┴───┐                              │
-│                  │   Serializer  │  + main-thread "lite path"   │
-│                  │   (Worker)    │    for unload                │
+│                  │   Serializer  │  + ShadowBuffer + UnloadHandler│
+│                  │   (Worker)    │    for pagehide drain        │
 │                  └──────┬────────┘                              │
 │                         │  pagehide → sendBeacon + recovery     │
 │            ┌────────────┼──────────────┐                       │
@@ -1323,6 +1323,8 @@ Progressive enhancement; auto-fallback to IndexedDB. One file per session; seek 
 
 **Cross-origin iframe placeholder** (referenced in Phase 6 testing): rectangle sized to iframe outer dimensions, styled `background: #f0f0f0; border: 1px dashed #999;`, with centered text "Cross-origin iframe: {src}" — visible only in debug mode or via UI toggle.
 
+**Multi-tab session replay UI** (Phase 4+): when replaying a grouped multi-tab session, the player UI displays a tab strip showing all tabs in the group. As replay flows through time, the active tab in the strip switches to match where the user was interacting. Each tab in the strip shows its URL/title and a timeline segment indicating when it was active. The replay iframe renders the DOM of whichever tab is currently active at the playhead position.
+
 ---
 
 ## 11. API Surface
@@ -1728,7 +1730,7 @@ Additions:
 - Worker crash during long compression: heartbeat doesn't false-positive; legitimate crash detected
 - Pre-existing `document.styleSheets` mutated post-start: captured correctly
 - Dynamically added `<style>` element mutated: captured correctly
-- `pagehide` flush via lite-path: assert sendBeacon called with valid chunk; localStorage recovery marker created
+- `pagehide` flush via ShadowBuffer drain: assert sendBeacon called with valid chunk; localStorage recovery marker created with `startedAt`/`url`
 - Recovery from localStorage on next init: merged into IndexedDB; recovery key removed
 - `provided` Worker without factory: crash emits `recoverable: false`; with factory: crashes recover
 - Fast-forward coalescing: typing 100 chars then scrubbing past — only final value applied
@@ -1771,7 +1773,7 @@ Additions:
 - [ ] MC double-buffer fallback with backpressure + rAF + threshold triggers
 - [ ] SAB availability detection at init
 - [ ] Event ID assignment for at-least-once semantics
-- [ ] Main-thread "lite path" serializer (shared encoding logic with Worker)
+- [x] ShadowBuffer (rolling main-thread event tail, 64 KB) + UnloadHandler (pagehide/visibilitychange) — Phase 1.8
 - [ ] Timestamp clock convention (Ts/At/Ms) enforced via TypeScript types
 - [ ] Config validation (per §3 Config Validation table)
 
@@ -1815,7 +1817,7 @@ Additions:
 - [ ] `addMetadata` lifecycle per state machine
 - [ ] State machine implementation (per §11.1.2 transition table)
 - [ ] SSR-safe import: `NoOpRecorder` for Node contexts (per §11.8)
-- [ ] `pagehide` flush via lite-path serializer + sendBeacon (remote) + localStorage recovery marker (local)
+- [x] `pagehide` flush via ShadowBuffer drain + sendBeacon (remote) + localStorage recovery marker (local) — Phase 1.8
 - [ ] `visibilitychange` Worker flush signal
 - [ ] On next init: scan localStorage for `sr-recovery-*` and merge into IndexedDB
 
@@ -1885,6 +1887,11 @@ Internal team use; breaking changes likely.
 
 Includes items deferred from Phase 1:
 
+- [ ] **Cross-tab session stitching** — group sessions from the same user journey across tabs into a single logical recording:
+  - `groupId?: string` field added to `SessionHeader`; propagated via `sessionStorage` when a tab is opened via link click from a recording tab (covers `window.open` / `target="_blank"`); falls back to a configurable sticky ID (e.g. derived from auth token or `localStorage`) for manually opened tabs
+  - `SessionRef` type in the player API replaces bare `sessionId: string` — supports single session or a group, enabling multi-session replay without a breaking API change
+  - Player interleaves events from all sessions in a group by timestamp; tab-switch boundaries emitted as synthetic `tab-switch` events for the UI layer
+  - Acknowledged limitation: tabs opened by typing the URL directly (no `sessionStorage` propagation) start unlinked sessions unless a sticky `groupId` is configured
 - [ ] OPFS driver with progressive-enhancement detection
 - [ ] Chunk-level compression (zstd WASM + deflate fallback)
 - [ ] WebSocket streaming with cumulative ack + nack + gap timeout
@@ -2013,7 +2020,7 @@ MIT license; GitHub; npm publish.
 | Process THEN advance HEAD               | Worker reads + persists before HEAD++       | Crashes don't lose events (combined with at-least-once dedup)                |
 | MC `flushTick` trigger                  | rAF + 75% threshold                          | rAF alone allows burst overflow; threshold catches before overflow            |
 | Unload reachability                     | Documented honestly (§2.7)                  | OPFS sync write not available on main thread — was a false claim in v5       |
-| Main-thread "lite path" serializer      | Designed from Phase 1 to share with Worker   | pagehide flush must run without Worker's full pipeline                       |
+| ShadowBuffer + UnloadHandler (Phase 1.8) | ShadowBuffer buffers last 64 KB on main thread; UnloadHandler drains on pagehide | pagehide flush must run without Worker's full pipeline; Worker may be terminated |
 | OPFS sync write on main thread          | NOT used — Worker-only API                  | Sync handles only available in Worker contexts                                |
 | `document.styleSheets` regular sheets   | Wrapped at start (parallel to adopted path) | `<style>` and `<link>`-loaded sheets also mutable via `insertRule`            |
 | Dynamic sheet detection                 | Microtask after MutationObserver add        | `<style>` element's `.sheet` populates after parse                            |
