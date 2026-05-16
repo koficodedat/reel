@@ -266,6 +266,14 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         // If recoveryDb === null: markers remain for retry on next start().
       }
 
+      if (cfg.session.expiresAfter !== null) {
+        try {
+          const pruneDb = await openDB();
+          await deleteExpiredSessions(pruneDb, cfg.session.expiresAfter);
+          pruneDb.close();
+        } catch { /* IDB unavailable — skip prune */ }
+      }
+
       // ── ShadowBuffer + installRecording + UnloadHandler ──────────────────
       assertTransition(state, 'recording');
       state = 'recording';

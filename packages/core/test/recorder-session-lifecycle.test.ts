@@ -138,3 +138,25 @@ describe('stop() — MC transport path', () => {
     expect(finalizeSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('start() — expiry prune', () => {
+  it('calls deleteExpiredSessions once when session.expiresAfter is configured', async () => {
+    const idbModule = await import('../src/storage/idb.js');
+    const pruneSpy = vi.spyOn(idbModule, 'deleteExpiredSessions');
+
+    const w = makeReadyWorker();
+    await startRecorder(w, { session: { expiresAfter: 1000 } });
+
+    expect(pruneSpy).toHaveBeenCalledOnce();
+  });
+
+  it('does NOT call deleteExpiredSessions when session.expiresAfter is null (default)', async () => {
+    const idbModule = await import('../src/storage/idb.js');
+    const pruneSpy = vi.spyOn(idbModule, 'deleteExpiredSessions');
+
+    const w = makeReadyWorker();
+    await startRecorder(w); // default config: expiresAfter = null
+
+    expect(pruneSpy).not.toHaveBeenCalled();
+  });
+});
