@@ -132,3 +132,14 @@ export function finalizeSession(
     tx.onabort = () => reject(tx.error);
   });
 }
+
+export async function deleteExpiredSessions(
+  db: IDBDatabase,
+  olderThanMs: number,
+): Promise<void> {
+  const all = await listSessions(db);
+  const cutoff = Date.now() - olderThanMs;
+  for (const session of all) {
+    if (session.startedAt < cutoff) await deleteSession(db, session.sessionId);
+  }
+}
