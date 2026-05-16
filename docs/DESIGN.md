@@ -448,8 +448,8 @@ Every proxy and global patch checks `dispatcher.active` (or fans out via the `gl
 
 | Source                                              | Reachable at pagehide? |
 |-----------------------------------------------------|------------------------|
-| Events in SAB ring buffer (slot data)               | ✓ Yes — shared memory readable from main thread |
-| Events already serialized by Worker, in Worker memory | ✗ No — Worker is unreachable mid-unload |
+| Events in SAB ring buffer (written by EventCapturer, not yet consumed by Worker) | ✓ Yes, via ShadowBuffer (which shadow-copies all emitted events on the main thread) |
+| Events consumed by Worker but not yet flushed to IDB | ✓ Partially — ShadowBuffer holds a rolling 64 KB tail; the overlap window is bounded by the flush interval (default 5 s) or 64 KB. Events beyond the tail are unrecoverable from this path. |
 | Events already streamed remotely AND acked          | ✓ Already persisted on server |
 | Events streamed remotely but not yet acked          | ✗ No retry possible during unload |
 | Events flushed to local IndexedDB                   | ✓ Already persisted |
@@ -463,25 +463,32 @@ Every proxy and global patch checks `dispatcher.active` (or fans out via the `gl
 **Unload protocol** (full implementation in §11.1.1):
 
 ```
-pagehide handler (main thread, synchronous):
-  1. Set dispatcher.active = false (stop accepting new events from proxies)
-  2. Read remaining SAB slots via the main-thread "lite path" serializer
-     (a minimal serializer that decodes slots without depending on the Worker's
-      full compression/storage stack — runs entirely on main thread)
-  3. If config.storage.remote:
-       navigator.sendBeacon(`${endpoint}/sessions/${id}/chunks/final`, blob)
-  4. If config.storage.local:
-       Write recovery marker to localStorage:
-         localStorage.setItem(`sr-recovery-${id}`, base64(serialized))
-       Limit: ~3MB to stay within localStorage caps
-       If serialized exceeds limit: emit log('warn','recovery-truncated')
+SAB path — pagehide handler (main thread, synchronous):
+  1. If e.persisted === true (bfcache): return — worker suspended, not killed; session continues on restore
+  2. Drain ShadowBuffer (rolling 64 KB main-thread event tail)
+  3. If drain is empty: return
+  4. Post { type: 'flush' } to worker (fire-and-forget; worker may not complete before page dies)
+  5. JSON.stringify({ sessionId, startedAt, url, interruptedAt: Date.now(), events })
+  6. localStorage.setItem(`sr-recovery-${sessionId}`, json)  — swallow QuotaExceededError
+  7. If config.storage.remote?.endpoint:
+       navigator.sendBeacon(endpoint, Blob([json], { type: 'application/json' }))
+       — returns false if payload > ~64 KB browser limit; console.warn logged
 
-On next SDK init:
+SAB path — visibilitychange handler (document, fires before pagehide in most tab-switch/mobile-lock scenarios):
+  If document.hidden: post { type: 'flush' } to worker
+
+On next SDK init (SAB and MC paths):
   Scan localStorage for `sr-recovery-*` keys.
-  For each, decode and merge into IndexedDB. Then delete the localStorage key.
+  Open IDB connection. For each marker:
+    - Remove key from localStorage first (if IDB fails, key is gone — no retry)
+    - Parse JSON; if corrupted: skip (key already removed)
+    - Re-encode events: encode(e).subarray(PAYLOAD_OFFSET) — payload slice, strips 10-byte slot header
+    - Concatenate payloads; writeChunk(db, sessionId, lastIndex + 1, data)
+    - upsertSession(db, { sessionId, startedAt, url }) — creates session record if worker never opened IDB
+  Close IDB connection.
 ```
 
-The "lite path" serializer is a Phase 1 deliverable, designed from the start to run on either main thread or Worker — it's a stripped-down version of the Worker's serializer with no async I/O dependencies.
+ShadowBuffer and UnloadHandler are Phase 1.8 deliverables (SAB path only). The MC path does not write recovery markers; the recovery scan on next start() still runs on both paths.
 
 ---
 
@@ -920,7 +927,7 @@ Per-event binary format (slot payload):
 
 `format_version` is in the session header only. Per-chunk compression (zstd / deflate).
 
-**Main-thread "lite path" serializer**: A stripped-down version of the Worker serializer that runs on the main thread without async dependencies. Used in `pagehide` to drain remaining SAB slots and produce a final chunk suitable for sendBeacon or localStorage. Designed from Phase 1 to share code with the Worker serializer where possible (pure encoding logic) and to skip everything async (compression, storage I/O).
+**ShadowBuffer + UnloadHandler** (Phase 1.8): A rolling 64 KB main-thread event ring (ShadowBuffer) shadow-copies every emitted event. On pagehide, UnloadHandler drains the buffer and writes a JSON recovery marker to localStorage (and optionally fires sendBeacon). On next start(), a recovery scan merges markers back into IndexedDB. SAB path only; the rolling tail bounds the unrecoverable overlap window to ≤64 KB or one flush interval.
 
 ---
 
@@ -1341,10 +1348,11 @@ Startup sequence:
  14. Async stylesheet inlining (timeout fallback + CORS + @import + font URLs)
  15. Serialize FullSnapshot (sync DOM traversal including formState; sanitization applied)
  16. Write FullSnapshot as first chunk — buffered events from step 8 onward flush after it
- 17. Install pagehide listener (§11.1.1)
- 18. State machine: starting → recording
- 19. start() resolves with { id, startTs, startAt }
- 20. Fire on('start') event
+ 17. Run localStorage recovery scan (§11.1.1) — before installRecording(); merges any interrupted-session markers into IDB
+ 18. Construct ShadowBuffer (SAB path only); call installRecording(); construct and install UnloadHandler (SAB path only; registers after EventCapturer for correct AT_TARGET ordering)
+ 19. State machine: starting → recording
+ 20. start() resolves with { id, startTs, startAt }
+ 21. Fire on('start') event
 
 Race conditions (per state machine §11.1.2):
   pause()   before start() resolves → deferred; applied immediately after FullSnapshot
@@ -1361,62 +1369,54 @@ Failure cases:
 ### 11.1.1 Unload Handling
 
 ```typescript
-window.addEventListener('pagehide', (e) => {
-  if (e.persisted) return; // BFCache restore — no flush needed
+// SAB path only — installed after installRecording() to preserve AT_TARGET listener order
+class UnloadHandler {
+  install(sessionId, startedAt, url, config, shadowBuffer, worker) {
+    // visibilitychange: proactive flush before pagehide fires
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) return;
+      worker?.postMessage({ type: 'flush' }); // worker still alive; IDB writes complete normally
+    });
 
-  // 1. Deactivate dispatcher synchronously (proxies become no-ops)
-  dispatcher.active = false;
+    window.addEventListener('pagehide', (e) => {
+      if (e.persisted) return; // bfcache — worker suspended, not killed; session continues on restore
 
-  // 2. Drain remaining SAB slots via main-thread "lite path" serializer
-  const remainingSlots = readRemainingSlotsFromSAB(header, slots);
-  const lastChunk = liteSerializer.serializeSync(remainingSlots);
+      const events = shadowBuffer.drain(); // drain first
+      if (events.length === 0) return;     // empty tail — nothing to recover
 
-  // 3. Remote flush — sendBeacon (guaranteed delivery during unload)
-  if (config.storage.remote) {
-    navigator.sendBeacon(
-      `${config.storage.remote.endpoint}/sessions/${sessionId}/chunks/final`,
-      new Blob([lastChunk], { type: 'application/octet-stream' })
-    );
+      worker?.postMessage({ type: 'flush' }); // fire-and-forget; may not complete before unload
+      const json = JSON.stringify({ sessionId, startedAt, url, interruptedAt: Date.now(), events });
+      try { localStorage.setItem(`sr-recovery-${sessionId}`, json); } catch { /* QuotaExceededError */ }
+      if (config.storage.remote?.endpoint) {
+        try {
+          const sent = navigator.sendBeacon(config.storage.remote.endpoint,
+            new Blob([json], { type: 'application/json' }));
+          if (!sent) console.warn('[reel] sendBeacon rejected payload (> 64 KB); localStorage is primary');
+        } catch { /* sendBeacon unsupported */ }
+      }
+    });
   }
 
-  // 4. Local recovery marker (if local storage configured and chunk is small enough)
-  if (config.storage.local && lastChunk.byteLength < MAX_LOCALSTORAGE_RECOVERY_SIZE) {
-    try {
-      localStorage.setItem(
-        `sr-recovery-${sessionId}`,
-        base64Encode(lastChunk)
-      );
-    } catch (err) {
-      // localStorage quota exceeded — log only; sendBeacon may still have succeeded
-      log('warn', 'recovery-truncated', { reason: 'localStorage-quota' });
-    }
-  }
-  // Note: OPFS sync write is NOT available on main thread.
-  // See §2.7 Unload Reachability Model.
-});
+  uninstall() { /* removes all listeners */ }
+  updateWorker(worker) { this.worker = worker; } // call after crash respawn
+}
 
-window.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') {
-    // Light flush — signal Worker to write any pending chunks NOW (not at next batch interval)
-    worker.postMessage({ type: 'flush-now' });
-    // Worker is still alive; async IndexedDB writes complete normally
+// Recovery scan — runs on both SAB and MC paths, inside recorder.start() before installRecording()
+async function recoverFromLocalStorage(recoveryKeys) {
+  const db = await openDB().catch(() => null);
+  if (!db) return; // IDB unavailable — markers retained for next start()
+  for (const key of recoveryKeys) {
+    try { localStorage.removeItem(key); } catch { /* locked environment */ }
+    const raw = localStorage.getItem(key); // already removed — re-get is null; use pre-read value
+    // Pattern: removeItem first, then parse; if corrupted, key is already gone
+    const { sessionId, startedAt, url, events } = JSON.parse(raw);
+    const lastIndex = await getLastChunkIndex(db, sessionId);
+    const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
+    // concatenate payloads into one Uint8Array
+    await writeChunk(db, sessionId, lastIndex + 1, data);
+    await upsertSession(db, { sessionId, startedAt, url }); // create session record if none exists
   }
-});
-```
-
-On next SDK init:
-```typescript
-function recoverFromLocalStorage() {
-  for (const key of Object.keys(localStorage)) {
-    if (!key.startsWith('sr-recovery-')) continue;
-    const sessionId = key.slice('sr-recovery-'.length);
-    try {
-      const data = base64Decode(localStorage.getItem(key)!);
-      mergeIntoIndexedDB(sessionId, data);
-    } finally {
-      localStorage.removeItem(key);
-    }
-  }
+  db.close();
 }
 ```
 
