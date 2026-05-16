@@ -20,7 +20,7 @@ import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
-import { openDB, getLastChunkIndex, writeChunk, upsertSession } from './storage/idb.js';
+import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions } from './storage/idb.js';
 import type { RecordingEvent } from './recording/events.js';
 
 export type { RecorderState };
@@ -338,6 +338,13 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
     discardPromise = (async () => {
       spawnResult?.worker.terminate();
+      if (sessionId !== null) {
+        try {
+          const db = await openDB();
+          await deleteSession(db, sessionId);
+          db.close();
+        } catch { /* IDB unavailable — best effort */ }
+      }
       state = 'discarded';
       emit('discarded');
       discardPromise = null;
