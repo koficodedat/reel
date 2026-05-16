@@ -9,6 +9,7 @@ import { createDispatcher, removeDispatcher, type Dispatcher } from './dispatche
 import {
   HEADER_BYTE_SIZE, SLOT_SIZE,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
+  PAYLOAD_OFFSET,
 } from './transport/sab-constants.js';
 import { RecorderError } from './errors.js';
 import { assertTransition, type RecorderState } from './state-machine.js';
@@ -19,7 +20,6 @@ import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
-import { PAYLOAD_OFFSET } from './transport/sab-constants.js';
 import { openDB, getLastChunkIndex, writeChunk } from './storage/idb.js';
 import type { RecordingEvent } from './recording/events.js';
 
@@ -264,6 +264,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       assertTransition(state, 'recording');
       state = 'recording';
 
+      // typeof document check guards non-browser runtimes (e.g. Electron preload) where
+      // isSSR() passes but document/window event targets may be unavailable.
       if (transport === 'sab' && typeof document !== 'undefined') {
         shadowBuffer = new ShadowBuffer(); // self-registers; receives and evicts snapshot
       }
