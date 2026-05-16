@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRecorder } from '../../src/recorder.js';
+import type { Recorder } from '../../src/recorder.js';
 import { openDB, writeChunk, readSessionChunks, getLastChunkIndex } from '../../src/storage/idb.js';
 import { encode } from '../../src/transport/codec.js';
 import { PAYLOAD_OFFSET } from '../../src/transport/sab-constants.js';
@@ -28,10 +29,13 @@ function makeReadyWorker() {
   return w;
 }
 
+let currentRecorder: Recorder | null = null;
+
 async function startRecorder(w: ReturnType<typeof makeReadyWorker>) {
   const recorder = createRecorder({
     worker: { strategy: 'provided', factory: () => w as unknown as Worker },
   });
+  currentRecorder = recorder;
   const startP = recorder.start();
   w.dispatchReady();
   await startP;
@@ -43,6 +47,10 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  if (currentRecorder && currentRecorder.getState() === 'recording') {
+    await currentRecorder.stop().catch(() => {});
+  }
+  currentRecorder = null;
   localStorage.clear();
   vi.restoreAllMocks();
   await new Promise<void>((resolve) => {
@@ -71,7 +79,7 @@ describe('recovery scan — marker present', () => {
   it('parses marker, writes chunk to IDB, removes marker from localStorage', async () => {
     // Seed a recovery marker
     const sessionId = 'recovered-session-1';
-    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    const marker = JSON.stringify({ sessionId, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
     localStorage.setItem(`sr-recovery-${sessionId}`, marker);
 
     const w = makeReadyWorker();
@@ -100,7 +108,7 @@ describe('recovery scan — marker present', () => {
     await writeChunk(db, sessionId, 1, new Uint8Array([0xbb]));
     db.close();
 
-    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    const marker = JSON.stringify({ sessionId, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
     localStorage.setItem(`sr-recovery-${sessionId}`, marker);
 
     const w = makeReadyWorker();
@@ -111,6 +119,29 @@ describe('recovery scan — marker present', () => {
     db2.close();
     expect(lastIndex).toBe(2); // chunk 2 = recovery chunk appended after 0 and 1
   });
+
+  it('writes a session record to IDB when startedAt and url are present in marker', async () => {
+    const sessionId = 'session-with-header';
+    const startedAt = Date.now() - 10000;
+    const marker = JSON.stringify({ sessionId, startedAt, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    // Session record should be in IDB
+    const db = await openDB();
+    const sessions = await new Promise<unknown[]>((resolve) => {
+      const tx = db.transaction('sessions', 'readonly');
+      const req = tx.objectStore('sessions').getAll();
+      req.onsuccess = () => resolve(req.result as unknown[]);
+    });
+    db.close();
+
+    const record = (sessions as Array<{ sessionId: string; startedAt: number }>).find(s => s.sessionId === sessionId);
+    expect(record).toBeDefined();
+    expect(record!.startedAt).toBe(startedAt);
+  });
 });
 
 describe('recovery scan — corrupted marker', () => {
@@ -118,7 +149,7 @@ describe('recovery scan — corrupted marker', () => {
     localStorage.setItem('sr-recovery-bad-sess', 'not-valid-json{{');
 
     const w = makeReadyWorker();
-    await expect(startRecorder(w)).resolves.toBeDefined(); // resolves without throwing
+    await expect(startRecorder(w)).resolves.toMatchObject({ start: expect.any(Function) });
 
     expect(localStorage.getItem('sr-recovery-bad-sess')).toBeNull();
   });
@@ -127,7 +158,7 @@ describe('recovery scan — corrupted marker', () => {
 describe('recovery scan — openDB failure', () => {
   it('leaves marker in localStorage when openDB fails (retry on next start)', async () => {
     const sessionId = 'retry-session';
-    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    const marker = JSON.stringify({ sessionId, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
     localStorage.setItem(`sr-recovery-${sessionId}`, marker);
 
     const idbModule = await import('../../src/storage/idb.js');
@@ -145,8 +176,8 @@ describe('recovery scan — multiple markers', () => {
   it('processes multiple markers independently, each written to their own sessionId', async () => {
     const sessA = 'multi-session-a';
     const sessB = 'multi-session-b';
-    localStorage.setItem(`sr-recovery-${sessA}`, JSON.stringify({ sessionId: sessA, interruptedAt: Date.now(), events: [pointerEvent] }));
-    localStorage.setItem(`sr-recovery-${sessB}`, JSON.stringify({ sessionId: sessB, interruptedAt: Date.now(), events: [pointerEvent] }));
+    localStorage.setItem(`sr-recovery-${sessA}`, JSON.stringify({ sessionId: sessA, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] }));
+    localStorage.setItem(`sr-recovery-${sessB}`, JSON.stringify({ sessionId: sessB, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] }));
 
     const w = makeReadyWorker();
     await startRecorder(w);
@@ -171,7 +202,7 @@ describe('recovery scan — transport path independence', () => {
     const transportSpy = vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
 
     const sessionId = 'mc-transport-session';
-    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    const marker = JSON.stringify({ sessionId, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
     localStorage.setItem(`sr-recovery-${sessionId}`, marker);
 
     const w = makeReadyWorker();
@@ -190,4 +221,20 @@ describe('recovery scan — transport path independence', () => {
   // any transport-specific branching in createRecorder, so it executes on both paths.
   // SharedArrayBuffer is unavailable in jsdom without COOP headers, so the SAB path
   // cannot be exercised here without heavy infrastructure mocking.
+});
+
+describe('recovery scan — locked-down removeItem', () => {
+  it('start() resolves even when localStorage.removeItem throws', async () => {
+    localStorage.setItem('sr-recovery-locked-sess', JSON.stringify({
+      sessionId: 'locked-sess', startedAt: Date.now() - 1000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+    }));
+
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementationOnce(() => {
+      throw new DOMException('SecurityError');
+    });
+
+    const w = makeReadyWorker();
+    await expect(startRecorder(w)).resolves.toBeDefined();
+  });
 });
