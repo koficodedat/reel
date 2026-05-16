@@ -269,8 +269,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       if (cfg.session.expiresAfter !== null) {
         try {
           const pruneDb = await openDB();
-          await deleteExpiredSessions(pruneDb, cfg.session.expiresAfter);
-          pruneDb.close();
+          try {
+            await deleteExpiredSessions(pruneDb, cfg.session.expiresAfter);
+          } finally {
+            pruneDb.close();
+          }
         } catch { /* IDB unavailable — skip prune */ }
       }
 
@@ -321,8 +324,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           if (sessionId !== null) {
             try {
               const db = await openDB();
-              await finalizeSession(db, sessionId, Date.now());
-              db.close();
+              try {
+                await finalizeSession(db, sessionId, Date.now());
+              } finally {
+                db.close();
+              }
             } catch { /* best effort */ }
           }
         }
@@ -331,8 +337,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         if (sessionId !== null) {
           try {
             const db = await openDB();
-            await finalizeSession(db, sessionId, Date.now());
-            db.close();
+            try {
+              await finalizeSession(db, sessionId, Date.now());
+            } finally {
+              db.close();
+            }
           } catch { /* best effort */ }
         }
       }
@@ -363,8 +372,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       if (sessionId !== null) {
         try {
           const db = await openDB();
-          await deleteSession(db, sessionId);
-          db.close();
+          try {
+            await deleteSession(db, sessionId);
+          } finally {
+            db.close();
+          }
         } catch { /* IDB unavailable — best effort */ }
       }
       state = 'discarded';
