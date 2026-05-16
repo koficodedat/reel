@@ -135,6 +135,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
     const newWorker = spawnResult.respawn();
     spawnResult = { ...spawnResult, worker: newWorker };
+    // Known limitation: unloadHandler holds the original worker reference and is not updated
+    // here. After respawn, pagehide flush signals go to the terminated worker (silently dropped).
+    // The ShadowBuffer drain and localStorage write still work — events are not lost.
     newWorker.onerror = () => handleCrash('worker-error', newWorker);
 
     try {
@@ -238,7 +241,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           for (const key of recoveryKeys) {
             let raw: string | null = null;
             try { raw = localStorage.getItem(key); } catch { /* unavailable */ }
-            localStorage.removeItem(key); // always remove first; no retry on IDB failure
+            try { localStorage.removeItem(key); } catch { /* locked-down environment */ } // always remove first; no retry on IDB failure
             if (!raw) continue;
             try {
               const { sessionId: recoveredSessionId, events } = JSON.parse(raw) as {
