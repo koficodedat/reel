@@ -53,17 +53,17 @@ afterEach(async () => {
 });
 
 describe('recovery scan — fast path (no markers)', () => {
-  it('does not write to IDB when no sr-recovery markers exist', async () => {
+  it('does not call openDB when no sr-recovery markers exist', async () => {
     const idbModule = await import('../../src/storage/idb.js');
-    const writeSpy = vi.spyOn(idbModule, 'writeChunk');
+    const openDbSpy = vi.spyOn(idbModule, 'openDB');
 
     const w = makeReadyWorker();
     await startRecorder(w);
 
     // No markers → the scan's `if (recoveryKeys.length > 0)` block is skipped entirely.
-    // writeChunk must not have been called by the recovery path.
-    expect(writeSpy).not.toHaveBeenCalled();
-    writeSpy.mockRestore();
+    // openDB must not have been called by the recovery path.
+    expect(openDbSpy).not.toHaveBeenCalled();
+    openDbSpy.mockRestore();
   });
 });
 
@@ -162,4 +162,32 @@ describe('recovery scan — multiple markers', () => {
     expect(chunksA).toHaveLength(1);
     expect(chunksB).toHaveLength(1);
   });
+});
+
+describe('recovery scan — transport path independence', () => {
+  it('runs on MC transport (message-channel) path', async () => {
+    // jsdom resolves to 'message-channel' by default — make this explicit via spy
+    const detectModule = await import('../../src/transport/detect.js');
+    const transportSpy = vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    const sessionId = 'mc-transport-session';
+    const marker = JSON.stringify({ sessionId, interruptedAt: Date.now(), events: [pointerEvent] });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    // Marker removed and chunk written — scan ran on MC path
+    expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBeNull();
+    const db = await openDB();
+    const chunks = await readSessionChunks(db, sessionId);
+    db.close();
+    expect(chunks).toHaveLength(1);
+
+    transportSpy.mockRestore();
+  });
+  // Note: the SAB path is structurally guaranteed — the recovery scan runs before
+  // any transport-specific branching in createRecorder, so it executes on both paths.
+  // SharedArrayBuffer is unavailable in jsdom without COOP headers, so the SAB path
+  // cannot be exercised here without heavy infrastructure mocking.
 });
