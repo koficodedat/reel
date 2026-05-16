@@ -194,3 +194,38 @@ describe('EventStore — flush() #closed guard', () => {
     writeSpy.mockRestore();
   });
 });
+
+describe('EventStore — close() flushes before marking closed', () => {
+  it('writes buffered data to IDB before setting #closed, so the final chunk is not lost', async () => {
+    const store = new EventStore(db, { sessionId: 'close-flush-test', startedAt: Date.now(), url: '' });
+
+    // Append some data — enough to be in the buffer but below auto-flush threshold
+    const payload = new Uint8Array([0xAA, 0xBB, 0xCC]);
+    store.append(payload);
+
+    // Before close: no chunks written yet (buffer not at flush threshold)
+    const chunksBefore = await readSessionChunks(db, 'close-flush-test');
+    expect(chunksBefore).toHaveLength(0);
+
+    // close() should flush the buffered data to IDB
+    await store.close();
+
+    // After close: the chunk must exist
+    const chunksAfter = await readSessionChunks(db, 'close-flush-test');
+    expect(chunksAfter).toHaveLength(1);
+    expect(Array.from(chunksAfter[0]!)).toEqual([0xAA, 0xBB, 0xCC]);
+  });
+
+  it('a manual flush() after close() is a no-op — no duplicate chunk written', async () => {
+    const store = new EventStore(db, { sessionId: 'no-dup-chunk', startedAt: Date.now(), url: '' });
+
+    store.append(new Uint8Array([0x01]));
+    await store.close(); // flush happens here
+
+    // Try to flush again — #closed guard should prevent this
+    await store.flush();
+
+    const chunks = await readSessionChunks(db, 'no-dup-chunk');
+    expect(chunks).toHaveLength(1); // only one chunk; no duplicate
+  });
+});
