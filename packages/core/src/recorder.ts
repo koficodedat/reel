@@ -20,7 +20,7 @@ import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
-import { openDB, getLastChunkIndex, writeChunk } from './storage/idb.js';
+import { openDB, getLastChunkIndex, writeChunk, upsertSession } from './storage/idb.js';
 import type { RecordingEvent } from './recording/events.js';
 
 export type { RecorderState };
@@ -135,9 +135,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
     const newWorker = spawnResult.respawn();
     spawnResult = { ...spawnResult, worker: newWorker };
-    // Known limitation: unloadHandler holds the original worker reference and is not updated
-    // here. After respawn, pagehide flush signals go to the terminated worker (silently dropped).
-    // The ShadowBuffer drain and localStorage write still work — events are not lost.
+    unloadHandler?.updateWorker(newWorker); // keep UnloadHandler's flush signal pointed at live worker
     newWorker.onerror = () => handleCrash('worker-error', newWorker);
 
     try {
@@ -244,8 +242,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
             try { localStorage.removeItem(key); } catch { /* locked-down environment */ } // always remove first; no retry on IDB failure
             if (!raw) continue;
             try {
-              const { sessionId: recoveredSessionId, events } = JSON.parse(raw) as {
+              const { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl, events } = JSON.parse(raw) as {
                 sessionId: string;
+                startedAt: number;
+                url: string;
                 events: RecordingEvent[];
               };
               const lastIndex = await getLastChunkIndex(recoveryDb, recoveredSessionId);
@@ -256,6 +256,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
               let offset = 0;
               for (const p of payloads) { data.set(p, offset); offset += p.byteLength; }
               await writeChunk(recoveryDb, recoveredSessionId, nextIndex, data);
+              if (typeof recoveredStartedAt === 'number') {
+                await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '' }).catch(() => {});
+              }
             } catch { /* corrupted JSON or IDB failure — key already removed */ }
           }
           recoveryDb.close();
@@ -277,7 +280,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
       if (transport === 'sab' && typeof document !== 'undefined') {
         unloadHandler = new UnloadHandler();
-        unloadHandler.install(sessionId!, cfg, shadowBuffer!, spawnResult!.worker);
+        unloadHandler.install(sessionId!, startedAt!, recordingUrl!, cfg, shadowBuffer!, spawnResult!.worker);
         // UnloadHandler registers visibilitychange AFTER EventCapturer → correct AT_TARGET order
       }
 
