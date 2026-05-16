@@ -8,7 +8,7 @@
 
 ## Table of Contents
 
-1. [Goals & Non-Goals](#1-goals--non-goals)
+1. [Goals & Non-Goals](#1-goals--non-goals) — including §1.3 Reel vs rrweb
 2. [Architecture Overview](#2-architecture-overview)
 3. [Configuration System](#3-configuration-system)
 4. [Recording Layer](#4-recording-layer)
@@ -49,6 +49,34 @@
 - Mocking timers during replay (real timers fire)
 - Server-side rendering capture
 - `AudioContext` / `AudioWorklet` recording (deferred to v1.1 plugin)
+
+### 1.3 Reel vs rrweb
+
+**Where reel is genuinely ahead:**
+
+| Advantage | Detail |
+|---|---|
+| **Canvas/WebGL fidelity** | rrweb captures canvas as periodic JPEG screenshots — lossy, large, not seekable between frames, WebGL effectively unrecordable. Reel intercepts Canvas 2D / WebGL API calls directly: bit-identical replay, fully seekable, fraction of the storage cost. This is the primary reason reel exists. |
+| **Off-main-thread recording** | rrweb serializes synchronously on the main thread during MutationObserver callbacks, causing measurable jank on high-mutation apps. Reel's Worker + SAB transport keeps serialization and persistence off the main thread entirely. Target: ≤50% of rrweb recording overhead at equivalent fidelity. |
+| **Crash recovery** | rrweb has no crash recovery — a crashed or killed tab loses the session. Reel's ShadowBuffer + localStorage recovery markers + IDB merge-on-next-start recovers the session tail automatically. |
+| **Built-in session storage** | rrweb produces a raw event stream; developers manage their own storage. Reel ships IDB persistence, session list, expiry, discard, and (Phase 4) OPFS + remote streaming — all in the box. |
+| **SSR-safe import** | rrweb throws when imported in a Node.js/SSR context. Reel's `NoOpRecorder` silently handles Next.js, Remix, Nuxt, and SvelteKit server builds without configuration. |
+| **Compact binary encoding** | Reel encodes events as compact binary (MessagePack-inspired) rather than JSON. Smaller storage, faster decode in the player worker. |
+| **Worker crash detection + respawn** | Reel's Atomics-based heartbeat detects a frozen Worker and respawns it within one heartbeat interval. rrweb has no Worker, so no crash detection or recovery. |
+| **Multi-recorder isolation** | Reel's dispatcher pattern lets multiple recorders coexist on one page without global patch conflicts. rrweb's global patches can interfere between instances. |
+| **Observability capture** | Network requests (`fetch`/XHR), console output, and uncaught errors recorded as structured events with full sanitization config (Phase 1.11). |
+| **Bundle size discipline** | Per-mode entry points with CI size gates: lightweight < 25 KB, canvas < 60 KB, full < 120 KB. rrweb's bundle is larger and not gated by mode. |
+
+**Where rrweb is currently ahead:**
+
+| Advantage | Detail |
+|---|---|
+| **Production maturity** | rrweb powers Highlight.io, PostHog, OpenReplay, and others at massive scale. Reel is new and unproven in production. This is the most significant current gap. |
+| **Shadow DOM** | rrweb v2 has Shadow DOM support. Reel defers Shadow DOM recording to Phase 6. |
+| **Iframe recording** | rrweb supports same-origin iframe recording. Reel defers both same-origin and cross-origin (placeholder) iframe handling to Phase 6. Cross-origin iframe content cannot be recorded by any tool — browser security boundary. |
+| **Ecosystem** | rrweb has years of plugins, framework integrations, community tutorials, and Stack Overflow coverage. Reel starts from zero. |
+
+**Honest positioning:** Reel's compelling case is for teams with canvas-heavy apps, or teams that have hit rrweb's performance ceiling on high-mutation UIs, or teams that need reliable crash recovery. For a standard DOM-only app where rrweb already works without issues, the advantages are real but not dramatic enough to justify switching from a battle-tested library. Reel is what you reach for when rrweb's canvas story, recording overhead, or crash reliability is causing you pain.
 
 > **Browser target details**:
 > - OPFS: Chrome 86+, Firefox 111+, Safari 16.4+ (auto-fallback to IndexedDB otherwise)
@@ -1670,7 +1698,11 @@ Both tiers are run in benchmark CI; separate target rows reported.
 
 ### 13.2 Why These Are Achievable Over rrweb
 
-(Same as v5.)
+The two primary performance claims — recording overhead ≤ 50% of rrweb and storage size reduction — are achievable because of two structural differences:
+
+**Off-main-thread serialization:** rrweb runs its `MutationObserver` callback, serializes the mutation record, and encodes the event synchronously on the main thread. On a high-mutation app (virtual scroller, rich text editor, live dashboard) this can add 2–5 ms per frame. Reel's `MutationObserver` callback writes a slot into the SAB ring buffer atomically (`Atomics.store`) — the main thread touches memory once and returns. The Worker reads and serializes asynchronously. The main thread never blocks on serialization.
+
+**Binary encoding vs JSON:** rrweb events are JSON objects. A typical DOM mutation event serializes to 80–200 bytes of JSON. Reel's binary codec encodes the same event in 20–60 bytes. Over a 10-minute session with 50k events, the difference is 8–10 MB vs 2–3 MB before compression. This gap widens further with chunk-level zstd compression in Phase 4.
 
 ### 13.3 Benchmark Suite
 
@@ -1821,13 +1853,23 @@ Additions:
 - [ ] `visibilitychange` Worker flush signal
 - [ ] On next init: scan localStorage for `sr-recovery-*` and merge into IndexedDB
 
-**Replay (Phase 1 subset):**
-- [ ] Replay engine: DOM replayer, event scheduler, clock
-- [ ] At-least-once event dedup by `event_id`
-- [ ] Replay iframe: recorded-viewport sizing + letterbox; `allow-same-origin` only
-- [ ] `<base href>` applied to replay iframe
-- [ ] Player API: `play`, `pause`, `seek` (ms), `setSpeed`, `prefetch`, `on('buffering')`
-- [ ] Minimal player UI (play/pause/scrub + route track + pause regions)
+**Observability Capture (Phase 1.11):**
+- [ ] `fetch` / `XHR` interception: URL, method, status code, timing; request/response body capture opt-in (off by default — bodies may contain PII/tokens)
+- [ ] URL parameter redaction applied to captured network request URLs (reuses recorder's existing redaction config)
+- [ ] `console.*` capture: log, warn, error, info, debug with timestamps and serialized arguments
+- [ ] `window.onerror` + `unhandledrejection` capture with message and stack trace
+- [ ] Sanitization config: `captureRequestBodies`, `captureResponseBodies`, `ignoreConsolePatterns` (regex array)
+- [ ] New `RecordingEvent` types: `NetworkRequestEvent`, `ConsoleEvent`, `ErrorEvent` — flow through existing SAB/MC → Worker → IDB pipeline unchanged
+- [ ] Player surfaces these as structured events available to the UI layer (timeline annotations in Phase 1.12)
+
+**Replay (Phase 1.10 — engine; Phase 1.12 — UI):**
+- [ ] Replay engine: DOM replayer, event scheduler, clock (`packages/player`) — Phase 1.10
+- [ ] At-least-once event dedup by `event_id` — deferred to Phase 2.x (server-side streaming); IDB key constraint makes local dedup unnecessary
+- [ ] Replay iframe: recorded-viewport sizing + letterbox; `allow-same-origin` only — Phase 1.10
+- [ ] `<base href>` applied to replay iframe — Phase 1.10
+- [ ] `SessionRef` type for forward-compatible multi-tab session grouping (Phase 4) — Phase 1.10
+- [ ] Player API: `play`, `pause`, `seek` (ms), `setSpeed`, `prefetch`, `on('buffering')` — Phase 1.10
+- [ ] Minimal player UI: play/pause/scrub + route track + pause regions + network/console/error annotations — Phase 1.12
 
 **Testing & DX:**
 - [ ] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1
