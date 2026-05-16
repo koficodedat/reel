@@ -93,3 +93,42 @@ export function getLastChunkIndex(db: IDBDatabase, sessionId: string): Promise<n
     req.onerror = () => reject(req.error);
   });
 }
+
+export function deleteSession(db: IDBDatabase, sessionId: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['sessions', 'chunks'], 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore('sessions').delete(sessionId);
+    const range = IDBKeyRange.only(sessionId);
+    const req = tx.objectStore('chunks').index('by_session').openCursor(range);
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      cursor.delete();
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function finalizeSession(
+  db: IDBDatabase,
+  sessionId: string,
+  stoppedAt: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readwrite');
+    const store = tx.objectStore('sessions');
+    const req = store.get(sessionId);
+    req.onsuccess = () => {
+      const record = req.result as SessionHeader | undefined;
+      if (record) store.put({ ...record, stoppedAt });
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
