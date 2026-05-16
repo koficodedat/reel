@@ -81,3 +81,60 @@ describe('discard()', () => {
     expect(recorder.getState()).toBe('discarded');
   });
 });
+
+describe('stop() — SAB timeout path', () => {
+  it('calls finalizeSession once when the stop timer fires (worker stays silent)', async () => {
+    // Start with real timers so waitForReady behaves normally
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w, { worker: { stopTimeoutMs: 100 } });
+
+    // Activate fake timers now; subsequent setTimeout calls (inside initiateStop) are fake
+    vi.useFakeTimers();
+
+    const idbModule = await import('../src/storage/idb.js');
+    const finalizeSpy = vi.spyOn(idbModule, 'finalizeSession');
+
+    const stopP = recorder.stop();
+    // Do NOT call w.dispatchStopped() — worker stays silent so the 100 ms fake timer fires
+    await vi.advanceTimersByTimeAsync(101);
+    await stopP;
+
+    expect(finalizeSpy).toHaveBeenCalledOnce();
+  });
+});
+
+describe('stop() — SAB clean path', () => {
+  it('does NOT call finalizeSession when worker sends worker-stopped (EventStore.close() wrote stoppedAt)', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+
+    const idbModule = await import('../src/storage/idb.js');
+    const finalizeSpy = vi.spyOn(idbModule, 'finalizeSession');
+
+    const stopP = recorder.stop();
+    // initiateStop installs worker.onmessage synchronously before returning the Promise,
+    // so dispatchStopped() reaches the handler immediately — no race condition.
+    w.dispatchStopped();
+    await stopP;
+
+    expect(finalizeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('stop() — MC transport path', () => {
+  it('does NOT call finalizeSession on MC transport (sessionId is null; if-guard skips the block)', async () => {
+    // Spy before createRecorder because resolveTransport() is called synchronously in createRecorder
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+
+    const idbModule = await import('../src/storage/idb.js');
+    const finalizeSpy = vi.spyOn(idbModule, 'finalizeSession');
+
+    await recorder.stop();
+
+    expect(finalizeSpy).not.toHaveBeenCalled();
+  });
+});

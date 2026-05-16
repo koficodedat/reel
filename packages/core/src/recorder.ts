@@ -310,9 +310,23 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         const result = await initiateStop(header, spawnResult.worker, cfg.worker.stopTimeoutMs);
         if (result.reason === 'timeout') {
           emit('error', new RecorderError('worker-stop-timeout'));
+          if (sessionId !== null) {
+            try {
+              const db = await openDB();
+              await finalizeSession(db, sessionId, Date.now());
+              db.close();
+            } catch { /* best effort */ }
+          }
         }
       } else if (spawnResult) {
         spawnResult.worker.terminate();
+        if (sessionId !== null) {
+          try {
+            const db = await openDB();
+            await finalizeSession(db, sessionId, Date.now());
+            db.close();
+          } catch { /* best effort */ }
+        }
       }
       state = 'stopped';
       emit('stop');
