@@ -48,7 +48,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   if (currentRecorder && currentRecorder.getState() === 'recording') {
-    await currentRecorder.stop().catch(() => {});
+    // Use discard() not stop(): stop() calls initiateStop() which waits up to stopTimeoutMs
+    // (5 s) for the mock worker to signal completion — it never does. discard() terminates
+    // the worker immediately, which is correct cleanup semantics for a test.
+    await currentRecorder.discard().catch(() => {});
   }
   currentRecorder = null;
   localStorage.clear();
