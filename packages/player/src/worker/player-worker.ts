@@ -48,11 +48,12 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     }
   }
 
-  async function pumpChunks(): Promise<void> {
+  async function pumpChunks(depthOverride?: number): Promise<void> {
+    const depth = depthOverride ?? prefetchChunks;
     while (true) {
       if (seekPending) return;
       const pending = lastPostedChunkIndex - lastConsumedChunkIndex;
-      if (pending >= prefetchChunks) return; // wait for 'consumed'
+      if (pending >= depth) return; // wait for 'consumed'
       const next = lastPostedChunkIndex + 1;
       if (next > lastChunkIndex) { postMessage({ type: 'exhausted' }); return; }
       await decodeAndPost(next);
@@ -91,10 +92,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       // Eagerly burst 3 additional chunks beyond normal backpressure window.
       // fromMs/toMs are advisory — time→chunk mapping requires an IDB index
       // that will be added in Phase 1.11 (proactive range prefetch).
-      const saved = prefetchChunks;
-      prefetchChunks = saved + 3;
-      await pumpChunks();
-      prefetchChunks = saved;
+      await pumpChunks(prefetchChunks + 3);
     } else if (msg.type === 'destroy') {
       db?.close();
     }
