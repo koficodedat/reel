@@ -101,21 +101,13 @@ export class DomReplayer {
         const el = this.#nodeMap.get(event.targetNodeId) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | undefined;
         if (!el) return;
         const tagName = (el as Element).tagName?.toLowerCase();
-        const isCheckbox = tagName === 'input' && (el.type === 'checkbox' || el.getAttribute('type') === 'checkbox');
+        const isCheckbox = tagName === 'input' && el.type === 'checkbox';
         const isSelect = tagName === 'select';
 
         if (isCheckbox) {
-          const shouldBeChecked = event.value === 'true';
-          // Set attribute first, then property
-          if (shouldBeChecked) {
-            el.setAttribute('checked', '');
-          } else {
-            el.removeAttribute('checked');
-          }
-          el.checked = shouldBeChecked;
+          el.checked = event.value === 'true';
         } else if (isSelect) {
-          const idx = parseInt(event.value, 10);
-          el.selectedIndex = idx;
+          el.selectedIndex = parseInt(event.value, 10);
         } else {
           (el as HTMLInputElement | HTMLTextAreaElement).value = event.value;
         }

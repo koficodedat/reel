@@ -213,12 +213,14 @@ describe('DomReplayer — mutations', () => {
   it('css-insert: inserts a rule into an adopted sheet (sheetId 1)', () => {
     const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
     replayer.apply(snap);
+    expect(iframe.contentDocument!.adoptedStyleSheets).toHaveLength(1);
     expect(() => replayer.apply({ type: 'css-insert', sheetId: 1, rule: 'p { margin: 0; }', index: 0, ts: 100 })).not.toThrow();
   });
 
   it('css-delete: deletes a rule from an adopted sheet (sheetId 1)', () => {
     const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
     replayer.apply(snap);
+    expect(iframe.contentDocument!.adoptedStyleSheets).toHaveLength(1);
     replayer.apply({ type: 'css-insert', sheetId: 1, rule: 'p { margin: 0; }', index: 0, ts: 100 });
     expect(() => replayer.apply({ type: 'css-delete', sheetId: 1, index: 0, ts: 200 })).not.toThrow();
   });
@@ -226,6 +228,7 @@ describe('DomReplayer — mutations', () => {
   it('css-replace: replaces sheet contents (sheetId 1)', () => {
     const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
     replayer.apply(snap);
+    expect(iframe.contentDocument!.adoptedStyleSheets).toHaveLength(1);
     expect(() => replayer.apply({ type: 'css-replace', sheetId: 1, text: 'body { color: blue; }', ts: 100 })).not.toThrow();
   });
 });
