@@ -105,9 +105,9 @@ export class DomReplayer {
         const isSelect = tagName === 'select';
 
         if (isCheckbox) {
-          el.checked = event.value === 'true';
+          (el as HTMLInputElement).checked = event.value === 'true';
         } else if (isSelect) {
-          el.selectedIndex = parseInt(event.value, 10);
+          (el as HTMLSelectElement).selectedIndex = parseInt(event.value, 10);
         } else {
           (el as HTMLInputElement | HTMLTextAreaElement).value = event.value;
         }
