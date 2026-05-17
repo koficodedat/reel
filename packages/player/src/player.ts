@@ -142,6 +142,13 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     }
 
     if (msg['type'] === 'session-meta') {
+      const startedAt = msg['startedAt'] as number | undefined;
+      const stoppedAt = msg['stoppedAt'] as number | undefined;
+      const url = msg['url'] as string | undefined;
+      if (url) sessionUrl = url;
+      if (startedAt !== undefined && stoppedAt !== undefined) {
+        duration = Math.max(duration, stoppedAt - startedAt);
+      }
       return;
     }
 

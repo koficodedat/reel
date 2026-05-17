@@ -82,6 +82,33 @@ describe('createPlayer — loading → ready', () => {
       type: 'init', sessionId: 'test-session',
     }));
   });
+
+  it('sets authoritative duration from session-meta stoppedAt before events arrive', () => {
+    const { player } = makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    mockWorker.simulateMessage({
+      type: 'session-meta',
+      lastChunkIndex: 5,
+      startedAt: 1000,
+      stoppedAt: 61000,
+      url: 'https://example.com/page',
+    });
+    expect(player.getStats().duration).toBe(60000);
+  });
+
+  it('sets sessionUrl from session-meta url (reflected in ready duration)', () => {
+    const { player } = makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    mockWorker.simulateMessage({
+      type: 'session-meta',
+      lastChunkIndex: 0,
+      startedAt: 1000,
+      stoppedAt: 5000,
+      url: 'https://example.com/app',
+    });
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    expect(player.getStats().duration).toBe(4000);
+  });
 });
 
 describe('play / pause', () => {

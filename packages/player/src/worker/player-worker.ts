@@ -69,7 +69,13 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       const session = await getSession(db, sessionId);
       if (!session) { postMessage({ type: 'error', message: 'session not found' }); return; }
       lastChunkIndex = await getLastChunkIndex(db, sessionId);
-      postMessage({ type: 'session-meta', lastChunkIndex, stoppedAt: session.stoppedAt });
+      postMessage({
+        type: 'session-meta',
+        lastChunkIndex,
+        startedAt: session.startedAt,
+        stoppedAt: session.stoppedAt,
+        url: session.url,
+      });
       if (lastChunkIndex === -1) { postMessage({ type: 'exhausted' }); return; }
       await pumpChunks();
     } else if (msg.type === 'consumed') {
