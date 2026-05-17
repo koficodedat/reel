@@ -81,6 +81,10 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       lastConsumedChunkIndex = -1;
       seekPending = false;
       await pumpChunks();
+    } else if (msg.type === 'prefetch') {
+      // Phase 1.11: proactive chunk prefetch by time range. Currently a no-op;
+      // the prefetchChunks backpressure mechanism handles chunk pipelining.
+      return;
     } else if (msg.type === 'destroy') {
       db?.close();
     }

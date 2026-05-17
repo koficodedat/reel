@@ -176,6 +176,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     }
 
     if (msg['type'] === 'error') {
+      if (state === 'destroyed') return;
       setState('error');
       emit('error', new Error(String(msg['message'])));
     }
@@ -292,6 +293,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           }
 
           if (msg['type'] === 'error') {
+            if (state === 'destroyed') return;
             cancelSeek = null;
             setHandler(mainHandler);
             setState('error');
