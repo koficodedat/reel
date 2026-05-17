@@ -419,11 +419,33 @@ describe('error after destroy', () => {
 });
 
 describe('buffering transitions', () => {
-  it.skip('buffering → paused when pause() called during buffering [jsdom limitation]', () => {
-    // The pause()-from-buffering branch (player.ts line ~219) cannot be reached via the
-    // public API in jsdom: Scheduler only fires onBuffering when tick() runs with an
-    // empty queue while not-yet-exhausted, which requires requestAnimationFrame
-    // (unavailable in jsdom). Covered structurally by code review; re-enable with a
-    // Playwright e2e test in Phase 1.11.
+  it('buffering → paused when pause() called during buffering', async () => {
+    const rafQueue: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { rafQueue.push(cb); return 0; });
+
+    const { player } = makePlayer();
+    const onPause = vi.fn();
+    player.on('pause', onPause);
+    bootPlayer(player);
+
+    // Seek to reset scheduler's #buffering flag to false
+    const p = player.seek(0);
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await p;
+    expect(player.getState()).toBe('ready');
+
+    // play() schedules one rAF tick; fire it synchronously to trigger scheduler.tick()
+    // Empty queue (after seek reset) + #buffering=false → onBuffering fires → state=buffering
+    player.play();
+    rafQueue.shift()?.(); // fire the first queued tick
+
+    expect(player.getState()).toBe('buffering');
+
+    player.pause();
+    expect(player.getState()).toBe('paused');
+    expect(onPause).toHaveBeenCalledTimes(1);
+
+    vi.unstubAllGlobals();
   });
 });
