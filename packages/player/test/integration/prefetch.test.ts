@@ -67,6 +67,9 @@ describe('backpressure', () => {
 });
 
 describe('prefetch()', () => {
+  // Note: MockWorker intercepts postMessage calls but does not run player-worker.ts code.
+  // The +3 burst depth in pumpChunks(prefetchChunks + 3) is verified by code review only;
+  // an IDB integration test would be needed to exercise the actual burst behavior.
   it('sends prefetch message to worker', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);

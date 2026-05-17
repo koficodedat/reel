@@ -210,6 +210,8 @@ describe('DomReplayer — mutations', () => {
     expect(el.selectedIndex).toBe(1);
   });
 
+  // css-insert/delete/replace: jsdom 24 does not support CSSStyleSheet.replaceSync(),
+  // so cssRules assertions are not feasible; .not.toThrow() + adoptedStyleSheets guard is the limit.
   it('css-insert: inserts a rule into an adopted sheet (sheetId 1)', () => {
     const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
     replayer.apply(snap);
