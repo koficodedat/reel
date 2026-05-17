@@ -100,7 +100,11 @@ export class DomReplayer {
       case 'input': {
         const el = this.#nodeMap.get(event.targetNodeId) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | undefined;
         if (!el) return;
-        if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.getAttribute('type') === 'checkbox')) {
+        const tagName = (el as Element).tagName?.toLowerCase();
+        const isCheckbox = tagName === 'input' && (el.type === 'checkbox' || el.getAttribute('type') === 'checkbox');
+        const isSelect = tagName === 'select';
+
+        if (isCheckbox) {
           const shouldBeChecked = event.value === 'true';
           // Set attribute first, then property
           if (shouldBeChecked) {
@@ -109,7 +113,7 @@ export class DomReplayer {
             el.removeAttribute('checked');
           }
           el.checked = shouldBeChecked;
-        } else if (el instanceof HTMLSelectElement) {
+        } else if (isSelect) {
           const idx = parseInt(event.value, 10);
           el.selectedIndex = idx;
         } else {

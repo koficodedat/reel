@@ -186,23 +186,28 @@ describe('DomReplayer — mutations', () => {
     expect(el.value).toBe('hello');
   });
 
-  it('input: does not throw on checkbox with type attribute', () => {
+  it('input: sets checked on a checkbox', () => {
     const cb: SerializedNode = { nodeType: 1, nodeId: 61, tagName: 'input', attributes: { type: 'checkbox' } };
     replayer.apply({ type: 'node-added', nodeId: 61, parentId: 3, nextSiblingId: null, serialized: cb });
-    expect(() => replayer.apply({ type: 'input', targetNodeId: 61, value: 'true', ts: 100 })).not.toThrow();
-    expect(() => replayer.apply({ type: 'input', targetNodeId: 61, value: 'false', ts: 200 })).not.toThrow();
+    replayer.apply({ type: 'input', targetNodeId: 61, value: 'true', ts: 100 });
+    const el = iframe.contentDocument!.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(el.checked).toBe(true);
+    replayer.apply({ type: 'input', targetNodeId: 61, value: 'false', ts: 200 });
+    expect(el.checked).toBe(false);
   });
 
-  it('input: does not throw on select element', () => {
+  it('input: sets selectedIndex on a select element', () => {
     const select: SerializedNode = {
       nodeType: 1, nodeId: 62, tagName: 'select',
       childNodes: [
-        { nodeType: 1, nodeId: 63, tagName: 'option', attributes: { value: 'a' }, childNodes: [{ nodeType: 3, nodeId: 64, textContent: 'A' }] },
-        { nodeType: 1, nodeId: 65, tagName: 'option', attributes: { value: 'b' }, childNodes: [{ nodeType: 3, nodeId: 66, textContent: 'B' }] },
+        { nodeType: 1, nodeId: 63, tagName: 'option', childNodes: [{ nodeType: 3, nodeId: 64, textContent: 'A' }] },
+        { nodeType: 1, nodeId: 65, tagName: 'option', childNodes: [{ nodeType: 3, nodeId: 66, textContent: 'B' }] },
       ],
     };
     replayer.apply({ type: 'node-added', nodeId: 62, parentId: 3, nextSiblingId: null, serialized: select });
-    expect(() => replayer.apply({ type: 'input', targetNodeId: 62, value: '1', ts: 100 })).not.toThrow();
+    replayer.apply({ type: 'input', targetNodeId: 62, value: '1', ts: 100 });
+    const el = iframe.contentDocument!.querySelector('select') as HTMLSelectElement;
+    expect(el.selectedIndex).toBe(1);
   });
 
   it('css-insert: inserts a rule into an adopted sheet (sheetId 1)', () => {
