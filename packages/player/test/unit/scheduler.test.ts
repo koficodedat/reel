@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Scheduler, hasTs } from '../../src/scheduler.js';
+import { Scheduler, hasTs, type SchedulerOptions } from '../../src/scheduler.js';
 import type { RecordingEvent } from '@reel/core';
 
-function makeScheduler(overrides?: Partial<Parameters<typeof Scheduler>[0]>) {
+function makeScheduler(overrides?: Partial<SchedulerOptions>) {
   const onEvent = vi.fn<[RecordingEvent], void>();
   const onBuffering = vi.fn();
   const onBufferingResolved = vi.fn();
@@ -28,7 +28,6 @@ describe('Scheduler.tick', () => {
   it('dispatches events with sessionTime <= currentTime', () => {
     const { s, onEvent } = makeScheduler();
     s.push([scrollAt(1000), scrollAt(2000)], 2000);
-    s.setT0(1000);
     s.tick(500); // sessionTime of first = 0, second = 1000
     expect(onEvent).toHaveBeenCalledTimes(1);
     expect(onEvent.mock.calls[0]?.[0]).toMatchObject({ ts: 1000 });
@@ -64,11 +63,28 @@ describe('Scheduler.tick', () => {
     expect(onBuffering).not.toHaveBeenCalled();
   });
 
+  it('fires onEnded exactly once even when tick is called again', () => {
+    const { s, onEnded } = makeScheduler();
+    s.markExhausted();
+    s.tick(0);
+    s.tick(0); // second tick — should not fire again
+    expect(onEnded).toHaveBeenCalledTimes(1);
+  });
+
   it('does not fire onBuffering more than once per buffering episode', () => {
     const { s, onBuffering } = makeScheduler();
     s.tick(0);
     s.tick(0);
     expect(onBuffering).toHaveBeenCalledTimes(1);
+  });
+
+  it('push auto-derives t0 from first event with ts > 0', () => {
+    const { s, onEvent } = makeScheduler();
+    s.push([scrollAt(5000), scrollAt(6000)], 6000);
+    // t0 should be auto-set to 5000; sessionTimes are 0 and 1000
+    s.tick(0); // dispatches first (sessionTime=0), holds back second (sessionTime=1000)
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent.mock.calls[0]?.[0]).toMatchObject({ ts: 5000 });
   });
 });
 
@@ -90,6 +106,14 @@ describe('Scheduler buffering hysteresis', () => {
     s.push([scrollAt(500)], 500); // bufferedUntil = 500, need >= 1000
     expect(onBufferingResolved).not.toHaveBeenCalled();
   });
+
+  it('fires onBufferingResolved at the exact threshold (>=)', () => {
+    const { s, onBufferingResolved } = makeScheduler();
+    s.setT0(0);
+    s.tick(0); // enters buffering, lastCurrentTime=0
+    s.push([scrollAt(1000)], 1000); // bufferedUntil = 1000 - 0 = 1000, exactly 0 + 1000
+    expect(onBufferingResolved).toHaveBeenCalledTimes(1); // >= not just >
+  });
 });
 
 describe('Scheduler.reset', () => {
@@ -98,6 +122,7 @@ describe('Scheduler.reset', () => {
     s.push([scrollAt(1000)], 1000);
     s.tick(0);
     s.reset();
+    expect(s.getBufferedUntil()).toBe(0); // verify bufferedUntil also cleared
     // After reset, tick should enter buffering again (queue empty, not exhausted)
     s.tick(0);
     expect(onBuffering).toHaveBeenCalledTimes(2);

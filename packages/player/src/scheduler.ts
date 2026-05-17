@@ -20,6 +20,7 @@ export class Scheduler {
   #lastCurrentTime = 0;
   #exhausted = false;
   #buffering = false;
+  #ended = false;
 
   constructor(opts: SchedulerOptions) {
     this.#opts = { lowWaterMs: 1000, ...opts };
@@ -31,7 +32,6 @@ export class Scheduler {
   setT0(t0: number): void { this.#t0 = t0; }
 
   push(events: RecordingEvent[], coveredUntilMs: number): void {
-    // Establish t0 from first non-zero ts event if not yet set
     if (this.#t0 === null) {
       for (const e of events) {
         if (hasTs(e) && e.ts > 0) { this.#t0 = e.ts; break; }
@@ -42,7 +42,6 @@ export class Scheduler {
       const sessionUntil = coveredUntilMs - this.#t0;
       if (sessionUntil > this.#bufferedUntil) {
         this.#bufferedUntil = sessionUntil;
-        // Check hysteresis exit while in buffering
         if (this.#buffering && this.#bufferedUntil >= this.#lastCurrentTime + this.#opts.lowWaterMs) {
           this.#buffering = false;
           this.#opts.onBufferingResolved();
@@ -64,7 +63,8 @@ export class Scheduler {
     }
 
     if (this.#queue.length === 0) {
-      if (this.#exhausted) {
+      if (this.#exhausted && !this.#ended) {
+        this.#ended = true;
         this.#opts.onEnded();
       } else if (!this.#buffering) {
         this.#buffering = true;
@@ -80,5 +80,6 @@ export class Scheduler {
     this.#lastCurrentTime = 0;
     this.#exhausted = false;
     this.#buffering = false;
+    this.#ended = false;
   }
 }
