@@ -10,11 +10,13 @@ export interface SchedulerOptions {
   onBufferingResolved: () => void;
   onEnded: () => void;
   lowWaterMs?: number;
+  maxEventsPerTick?: number;
 }
 
 export class Scheduler {
   readonly #opts: Required<SchedulerOptions>;
   #queue: RecordingEvent[] = [];
+  #head = 0;
   #t0: number | null = null;
   #bufferedUntil = 0;
   #lastCurrentTime = 0;
@@ -23,12 +25,11 @@ export class Scheduler {
   #ended = false;
 
   constructor(opts: SchedulerOptions) {
-    this.#opts = { lowWaterMs: 1000, ...opts };
+    this.#opts = { lowWaterMs: 1000, maxEventsPerTick: 500, ...opts };
   }
 
   getT0(): number | null { return this.#t0; }
   getBufferedUntil(): number { return this.#bufferedUntil; }
-
   setT0(t0: number): void { this.#t0 = t0; }
 
   push(events: RecordingEvent[], coveredUntilMs: number): void {
@@ -54,15 +55,26 @@ export class Scheduler {
 
   tick(currentTime: number): void {
     this.#lastCurrentTime = currentTime;
-    while (this.#queue.length > 0) {
-      const event = this.#queue[0]!;
+    const budget = this.#opts.maxEventsPerTick;
+    let dispatched = 0;
+
+    while (this.#head < this.#queue.length && dispatched < budget) {
+      const event = this.#queue[this.#head]!;
       const sessionTime = hasTs(event) ? event.ts - (this.#t0 ?? 0) : 0;
       if (sessionTime > currentTime) break;
-      this.#queue.shift();
+      this.#head++;
+      dispatched++;
       this.#opts.onEvent(event);
     }
 
-    if (this.#queue.length === 0) {
+    // Reclaim memory from consumed entries every 1000 events.
+    if (this.#head > 1000) {
+      this.#queue.splice(0, this.#head);
+      this.#head = 0;
+    }
+
+    const queueEmpty = this.#head >= this.#queue.length;
+    if (queueEmpty) {
       if (this.#exhausted && !this.#ended) {
         this.#ended = true;
         this.#opts.onEnded();
@@ -75,6 +87,7 @@ export class Scheduler {
 
   reset(): void {
     this.#queue = [];
+    this.#head = 0;
     this.#t0 = null;
     this.#bufferedUntil = 0;
     this.#lastCurrentTime = 0;

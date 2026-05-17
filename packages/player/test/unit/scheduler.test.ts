@@ -128,3 +128,56 @@ describe('Scheduler.reset', () => {
     expect(onBuffering).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('O(1) dequeue and per-frame budget', () => {
+  it('respects maxEventsPerTick: dispatches at most N events per tick', () => {
+    const dispatched: RecordingEvent[] = [];
+    const s = new Scheduler({
+      onEvent: e => dispatched.push(e),
+      onBuffering: () => {},
+      onBufferingResolved: () => {},
+      onEnded: () => {},
+      maxEventsPerTick: 3,
+    });
+    const events: RecordingEvent[] = Array.from({ length: 10 }, (_, i) => ({
+      type: 'attr-change' as const,
+      nodeId: 1,
+      name: 'class',
+      value: String(i),
+      ts: i + 1,
+    }));
+    s.push(events, 0);
+    s.tick(20); // all 10 events are due, budget is 3
+    expect(dispatched.length).toBe(3);
+    s.tick(20);
+    expect(dispatched.length).toBe(6);
+    s.tick(20);
+    expect(dispatched.length).toBe(9);
+    s.tick(20);
+    expect(dispatched.length).toBe(10);
+  });
+
+  it('does not fire onBuffering when budget cap is hit mid-queue', () => {
+    const buffering = vi.fn();
+    const s = new Scheduler({
+      onEvent: () => {},
+      onBuffering: buffering,
+      onBufferingResolved: () => {},
+      onEnded: () => {},
+      maxEventsPerTick: 3,
+    });
+    const events: RecordingEvent[] = Array.from({ length: 10 }, (_, i) => ({
+      type: 'attr-change' as const,
+      nodeId: 1,
+      name: 'x',
+      value: String(i),
+      ts: i + 1,
+    }));
+    s.push(events, 0);
+    s.tick(20); // budget 3, queue has 10 — hits cap, 7 remain
+    expect(buffering).not.toHaveBeenCalled();
+    // Drain remaining
+    s.tick(20); s.tick(20); s.tick(20);
+    expect(buffering).toHaveBeenCalledTimes(1); // fires once queue is truly empty
+  });
+});
