@@ -1,0 +1,105 @@
+import { describe, it, expect, vi } from 'vitest';
+import { Scheduler, hasTs } from '../../src/scheduler.js';
+import type { RecordingEvent } from '@reel/core';
+
+function makeScheduler(overrides?: Partial<Parameters<typeof Scheduler>[0]>) {
+  const onEvent = vi.fn<[RecordingEvent], void>();
+  const onBuffering = vi.fn();
+  const onBufferingResolved = vi.fn();
+  const onEnded = vi.fn();
+  const s = new Scheduler({ onEvent, onBuffering, onBufferingResolved, onEnded, ...overrides });
+  return { s, onEvent, onBuffering, onBufferingResolved, onEnded };
+}
+
+const scrollAt = (ts: number, id = 1): RecordingEvent =>
+  ({ type: 'scroll', targetNodeId: id, x: 0, y: 0, ts });
+
+describe('hasTs', () => {
+  it('returns true for timestamped events', () => {
+    expect(hasTs({ type: 'scroll', targetNodeId: 1, x: 0, y: 0, ts: 100 })).toBe(true);
+  });
+  it('returns false for structural events without ts', () => {
+    expect(hasTs({ type: 'node-removed', nodeId: 1 })).toBe(false);
+    expect(hasTs({ type: 'node-added', nodeId: 1, parentId: 0, nextSiblingId: null, serialized: { nodeType: 1, nodeId: 1, tagName: 'div' } })).toBe(false);
+  });
+});
+
+describe('Scheduler.tick', () => {
+  it('dispatches events with sessionTime <= currentTime', () => {
+    const { s, onEvent } = makeScheduler();
+    s.push([scrollAt(1000), scrollAt(2000)], 2000);
+    s.setT0(1000);
+    s.tick(500); // sessionTime of first = 0, second = 1000
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent.mock.calls[0]?.[0]).toMatchObject({ ts: 1000 });
+  });
+
+  it('dispatches structural events (no ts) immediately regardless of clock', () => {
+    const { s, onEvent } = makeScheduler();
+    const structural: RecordingEvent = { type: 'node-removed', nodeId: 5 };
+    s.push([structural], 0);
+    s.tick(0); // even at t=0, structural event fires
+    expect(onEvent).toHaveBeenCalledWith(structural);
+  });
+
+  it('holds back events with sessionTime > currentTime', () => {
+    const { s, onEvent } = makeScheduler();
+    s.push([scrollAt(2000)], 2000);
+    s.setT0(1000); // sessionTime = 2000-1000 = 1000
+    s.tick(500); // 1000 > 500, so not dispatched
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it('fires onBuffering when queue empty and not exhausted', () => {
+    const { s, onBuffering } = makeScheduler();
+    s.tick(0);
+    expect(onBuffering).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires onEnded when queue empty AND exhausted', () => {
+    const { s, onEnded, onBuffering } = makeScheduler();
+    s.markExhausted();
+    s.tick(0);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+    expect(onBuffering).not.toHaveBeenCalled();
+  });
+
+  it('does not fire onBuffering more than once per buffering episode', () => {
+    const { s, onBuffering } = makeScheduler();
+    s.tick(0);
+    s.tick(0);
+    expect(onBuffering).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Scheduler buffering hysteresis', () => {
+  it('fires onBufferingResolved when bufferedUntil >= currentTime + 1000ms', () => {
+    const { s, onBufferingResolved } = makeScheduler();
+    s.tick(0); // enters buffering
+    // push events covering t0+2000 = 2000ms, covering currentTime(0)+lowWaterMs(1000)
+    s.setT0(0);
+    s.push([scrollAt(2000)], 2000); // bufferedUntil = 2000 - 0 = 2000
+    // 2000 >= 0 + 1000 → resolved
+    expect(onBufferingResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not resolve buffering before lowWaterMs threshold', () => {
+    const { s, onBufferingResolved } = makeScheduler();
+    s.tick(0);
+    s.setT0(0);
+    s.push([scrollAt(500)], 500); // bufferedUntil = 500, need >= 1000
+    expect(onBufferingResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe('Scheduler.reset', () => {
+  it('clears queue, t0, exhausted, and buffering state', () => {
+    const { s, onBuffering } = makeScheduler();
+    s.push([scrollAt(1000)], 1000);
+    s.tick(0);
+    s.reset();
+    // After reset, tick should enter buffering again (queue empty, not exhausted)
+    s.tick(0);
+    expect(onBuffering).toHaveBeenCalledTimes(2);
+  });
+});
