@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm --filter @reel/core dev",
     "build": "pnpm --filter @reel/core build",
-    "test": "pnpm --filter @reel/core test",
-    "typecheck": "pnpm --filter @reel/core typecheck"
+    "test": "pnpm --filter @reel/core --filter @reel/player test",
+    "typecheck": "pnpm -r typecheck"
   }
 }
