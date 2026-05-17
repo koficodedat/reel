@@ -3,7 +3,7 @@ export type NodeRemovedEvent = { type: 'node-removed'; nodeId: number }
 export type AttrChangeEvent  = { type: 'attr-change';  nodeId: number; name: string; value: string | null; ts: number }
 export type CharDataEvent    = { type: 'char-data';    nodeId: number; text: string; ts: number }
 // retargeted: true when composedPath()[0] !== e.target (Shadow DOM re-targeting)
-export type PointerEvent_    = { type: 'pointer';      kind: 'pointerdown' | 'pointermove' | 'pointerup'; targetNodeId: number; retargeted: boolean; ts: number }
+export type PointerEvent_    = { type: 'pointer';      kind: 'pointerdown' | 'pointermove' | 'pointerup'; targetNodeId: number; x: number; y: number; retargeted: boolean; ts: number }
 export type KeyboardEvent_   = { type: 'keyboard';     kind: 'keydown' | 'keyup'; key: string; ts: number }
 export type InputEvent_      = { type: 'input';        targetNodeId: number; value: string; ts: number }
 export type FocusEvent_      = { type: 'focus';        kind: 'focusin' | 'focusout'; targetNodeId: number; ts: number }
@@ -18,19 +18,57 @@ export type CSSInsertEvent   = { type: 'css-insert';   sheetId: number; rule: st
 export type CSSDeleteEvent   = { type: 'css-delete';   sheetId: number; index: number; ts: number }
 export type CSSReplaceEvent  = { type: 'css-replace';  sheetId: number; text: string; ts: number }
 
+export type NetworkRequestEvent = {
+  type: 'network-request';
+  method: string;
+  url: string;
+  status: number;
+  ts: number;
+  durationMs: number;
+  requestBodySize?: number;
+  responseBodySize?: number;
+  requestBody?: string;
+  responseBody?: string;
+};
+
+export type ConsoleEvent = {
+  type: 'console';
+  level: 'log' | 'warn' | 'error' | 'info' | 'debug';
+  args: string[];
+  ts: number;
+};
+
+export type ErrorEvent_ = {
+  type: 'error';
+  kind: 'onerror' | 'unhandledrejection';
+  message: string;
+  source?: string;
+  lineno?: number;
+  colno?: number;
+  stack?: string;
+  ts: number;
+};
+
+export type CustomEvent_ = {
+  type: 'custom';
+  name: string;
+  data?: unknown;
+  ts: number;
+};
+
 export type FullSnapshotEvent = {
   type: 'full-snapshot';
-  node: SerializedNode;        // serialized document.documentElement subtree
-  adoptedSheets: string[];     // cssText per sheet in document.adoptedStyleSheets at snapshot time
-  scrollX: number;             // window.scrollX
-  scrollY: number;             // window.scrollY
-  viewportWidth: number;       // window.innerWidth
-  viewportHeight: number;      // window.innerHeight
+  node: SerializedNode;
+  adoptedSheets: string[];
+  scrollX: number;
+  scrollY: number;
+  viewportWidth: number;
+  viewportHeight: number;
 };
 
 export type CSSInlineEvent = {
   type: 'css-inline';
-  sheets: Array<{ href: string; cssText: string }>; // successfully-fetched sheets only
+  sheets: Array<{ href: string; cssText: string }>;
   ts: number;
 };
 
@@ -40,7 +78,8 @@ export type RecordingEvent =
   | NodeAddedEvent | NodeRemovedEvent | AttrChangeEvent | CharDataEvent
   | PointerEvent_ | KeyboardEvent_ | InputEvent_ | FocusEvent_ | ScrollEvent_
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
-  | ClipboardEvent_ | DragEvent_ | CSSInsertEvent | CSSDeleteEvent | CSSReplaceEvent;
+  | ClipboardEvent_ | DragEvent_ | CSSInsertEvent | CSSDeleteEvent | CSSReplaceEvent
+  | NetworkRequestEvent | ConsoleEvent | ErrorEvent_ | CustomEvent_;
 
 export interface FormState {
   liveValue?: string;
