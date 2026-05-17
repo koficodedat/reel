@@ -88,9 +88,13 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       seekPending = false;
       await pumpChunks();
     } else if (msg.type === 'prefetch') {
-      // Phase 1.11: proactive chunk prefetch by time range. Currently a no-op;
-      // the prefetchChunks backpressure mechanism handles chunk pipelining.
-      return;
+      // Eagerly burst 3 additional chunks beyond normal backpressure window.
+      // fromMs/toMs are advisory — time→chunk mapping requires an IDB index
+      // that will be added in Phase 1.11 (proactive range prefetch).
+      const saved = prefetchChunks;
+      prefetchChunks = saved + 3;
+      await pumpChunks();
+      prefetchChunks = saved;
     } else if (msg.type === 'destroy') {
       db?.close();
     }

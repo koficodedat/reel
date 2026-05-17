@@ -35,7 +35,7 @@ describe('backpressure', () => {
     document.body.appendChild(container);
     createPlayer(container, { session: { sessionId: 's1' }, prefetchChunks: 2, ResizeObserverCtor: NoopRO });
     mockWorker.simulateMessage({ type: 'ready' });
-    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 2 });
+    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 2, startedAt: 0, stoppedAt: 10000, url: '' });
     mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
 
     const consumed = mockWorker.postMessage.mock.calls.filter(
@@ -50,7 +50,7 @@ describe('backpressure', () => {
     document.body.appendChild(container);
     const player = createPlayer(container, { session: { sessionId: 's1' }, ResizeObserverCtor: NoopRO });
     mockWorker.simulateMessage({ type: 'ready' });
-    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 1 });
+    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 1, startedAt: 0, stoppedAt: 10000, url: '' });
     // chunk 0: snapshot only (coveredUntilMs = 0)
     mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
     expect(player.getStats().bufferedUntil).toBe(0);
@@ -70,9 +70,9 @@ describe('prefetch()', () => {
   it('sends prefetch message to worker', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
-    const player = createPlayer(container, { session: { sessionId: 's1' }, ResizeObserverCtor: NoopRO });
+    const player = createPlayer(container, { session: { sessionId: 's1' }, prefetchChunks: 1, ResizeObserverCtor: NoopRO });
     mockWorker.simulateMessage({ type: 'ready' });
-    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 5 });
+    mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 5, startedAt: 0, stoppedAt: 10000, url: '' });
     mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
     player.prefetch(0, 5000);
     const msgs = mockWorker.postMessage.mock.calls.map(c => c[0] as Record<string, unknown>);
