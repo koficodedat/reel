@@ -280,3 +280,140 @@ describe('getStats()', () => {
     expect(typeof stats.bufferedUntil).toBe('number');
   });
 });
+
+// ── New edge-case blocks ───────────────────────────────────────────────────────
+
+describe('play() / pause() no-op guards', () => {
+  it('play() from loading is a no-op — does not emit play', () => {
+    const { player } = makePlayer();
+    // Player starts in loading state (worker not yet ready)
+    const onPlay = vi.fn();
+    player.on('play', onPlay);
+    player.play();
+    expect(player.getState()).toBe('loading');
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it('play() from ended is a no-op — does not emit play', async () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.play();
+    // Send exhausted — scheduler has #buffering=true already so fires onEnded
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(player.getState()).toBe('ended');
+
+    const onPlay = vi.fn();
+    player.on('play', onPlay);
+    player.play();
+    expect(player.getState()).toBe('ended');
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it('pause() from loading is a no-op — does not emit pause', () => {
+    const { player } = makePlayer();
+    // Player starts in loading state
+    const onPause = vi.fn();
+    player.on('pause', onPause);
+    player.pause();
+    expect(player.getState()).toBe('loading');
+    expect(onPause).not.toHaveBeenCalled();
+  });
+
+  it('pause() from ended is a no-op — does not emit pause', async () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.play();
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(player.getState()).toBe('ended');
+
+    const onPause = vi.fn();
+    player.on('pause', onPause);
+    player.pause();
+    expect(player.getState()).toBe('ended');
+    expect(onPause).not.toHaveBeenCalled();
+  });
+});
+
+describe('seek() from ended', () => {
+  it('seek from ended transitions to loading then ready', async () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.play();
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(player.getState()).toBe('ended');
+
+    const onSeeked = vi.fn();
+    player.on('seeked', onSeeked);
+
+    const p = player.seek(0);
+    expect(player.getState()).toBe('loading');
+
+    // Simulate worker responding to seek
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await p;
+
+    expect(player.getState()).toBe('ready');
+    expect(onSeeked).toHaveBeenCalledWith(expect.objectContaining({ currentTime: expect.any(Number) }));
+  });
+});
+
+describe('worker init timeout', () => {
+  it('transitions to error state after 5 s with no worker ready message', () => {
+    vi.useFakeTimers();
+    const { player } = makePlayer();
+    const onError = vi.fn();
+    player.on('error', onError);
+
+    expect(player.getState()).toBe('loading');
+    vi.advanceTimersByTime(5000);
+
+    expect(player.getState()).toBe('error');
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'worker init timeout' }));
+    expect(mockWorker.terminate).toHaveBeenCalled();
+
+    vi.useRealTimers();
+  });
+});
+
+describe('prefetch() guards', () => {
+  it('prefetch(toMs, fromMs) with inverted range is a no-op — does not postMessage', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    const callsBefore = mockWorker.postMessage.mock.calls.length;
+    player.prefetch(5000, 1000); // fromMs > toMs → no-op
+    expect(mockWorker.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+
+  it('prefetch() from ended state is a no-op — does not postMessage', async () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.play();
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await new Promise(r => setTimeout(r, 0));
+    expect(player.getState()).toBe('ended');
+
+    const callsBefore = mockWorker.postMessage.mock.calls.length;
+    player.prefetch(0, 5000);
+    expect(mockWorker.postMessage.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe('error after destroy', () => {
+  it('worker error message after destroy() is silently ignored', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.destroy();
+    expect(player.getState()).toBe('destroyed');
+
+    const onError = vi.fn();
+    player.on('error', onError);
+    // Simulate a stale error arriving after destroy
+    mockWorker.simulateMessage({ type: 'error', message: 'late error' });
+    expect(onError).not.toHaveBeenCalled();
+    expect(player.getState()).toBe('destroyed');
+  });
+});
