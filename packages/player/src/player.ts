@@ -15,7 +15,7 @@ type WErrorMsg       = { type: 'error'; message: string };
 type OutMsg = WReadyMsg | WSessionMetaMsg | WEventsMsg | WExhaustedMsg | WErrorMsg;
 
 export type PlayerState =
-  | 'idle' | 'loading' | 'ready' | 'playing' | 'paused'
+  | 'loading' | 'ready' | 'playing' | 'paused'
   | 'buffering' | 'ended' | 'error' | 'destroyed';
 
 export type SessionRef = { sessionId: string };
@@ -24,7 +24,6 @@ export interface PlayerConfig {
   session: SessionRef;
   prefetchChunks?: number;
   speed?: number;
-  fastForwardCoalesce?: boolean;
   ResizeObserverCtor?: typeof ResizeObserver;
 }
 
@@ -57,7 +56,6 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
   let state: PlayerState = 'loading';
   let t0: number | null = null;
   let duration = 0;
-  let seekId = 0;
   let sessionUrl = '';
 
   const { iframe, destroy: destroyIframe } =
@@ -135,6 +133,8 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
 
   function setHandler(fn: (e: MessageEvent) => void): void {
     if (activeHandler !== null) {
+      // Worker extends EventTarget but TS's typed overloads require `(this: Worker, ev: MessageEvent) => any`.
+      // Casting to EventTarget uses the generic overload to accept our `(e: MessageEvent) => void` handler.
       (worker as unknown as EventTarget).removeEventListener('message', activeHandler as EventListenerOrEventListenerObject);
     }
     activeHandler = fn;
@@ -234,7 +234,6 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
         cancel();
       }
 
-      const id = ++seekId;
       setState('loading');
       scheduler.reset();
       clock.pause();
