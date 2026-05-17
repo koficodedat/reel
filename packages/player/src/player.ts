@@ -68,7 +68,14 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
   // ── Scheduler ───────────────────────────────────────────────────────────────
 
   const scheduler = new Scheduler({
-    onEvent(event) { replayer.apply(event, sessionUrl); },
+    onEvent(event) {
+      try {
+        replayer.apply(event, sessionUrl);
+      } catch (err) {
+        setState('error');
+        emit('error', err instanceof Error ? err : new Error(String(err)));
+      }
+    },
     onBuffering() {
       if (state !== 'playing') return;
       setState('buffering');
@@ -260,7 +267,17 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           cancelSeek = null;
           setHandler(mainHandler);
           const ordered = applyCoalesceOrder(coalesce);
-          for (const ev of ordered) replayer.apply(ev, sessionUrl);
+          for (const ev of ordered) {
+            try {
+              replayer.apply(ev, sessionUrl);
+            } catch (err) {
+              setState('error');
+              const error = err instanceof Error ? err : new Error(String(err));
+              emit('error', error);
+              failSeek(error);
+              return;
+            }
+          }
           clock.setTime(ms);
           scheduler.reset();
           setState('ready');
