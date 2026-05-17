@@ -204,6 +204,17 @@ describe('error state', () => {
   });
 });
 
+describe('on() / off()', () => {
+  it('off() unregisters a handler so it stops receiving events', () => {
+    const { player } = makePlayer();
+    const onReady = vi.fn();
+    player.on('ready', onReady);
+    player.off('ready', onReady);
+    bootPlayer(player);
+    expect(onReady).not.toHaveBeenCalled();
+  });
+});
+
 describe('destroy()', () => {
   it('removes iframe from container, terminates worker, state → destroyed', () => {
     const { player, container } = makePlayer();
@@ -220,6 +231,14 @@ describe('destroy()', () => {
     player.destroy();
     expect(() => player.play()).toThrow('player destroyed');
     expect(() => player.pause()).toThrow('player destroyed');
+  });
+
+  it('calling destroy() twice is a no-op', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.destroy();
+    expect(() => player.destroy()).not.toThrow();
+    expect(player.getState()).toBe('destroyed');
   });
 });
 

@@ -199,7 +199,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       if (state === 'loading' || state === 'ended') return;
       assertAlive();
       if (state === 'paused') return;
-      if (state === 'buffering') { setState('paused'); return; }
+      if (state === 'buffering') { setState('paused'); emit('pause'); return; }
       setState('paused');
       clock.pause();
       emit('pause');
@@ -225,15 +225,21 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
 
       initDoc(iframe);
 
-      return new Promise<{ cancelled?: true }>(resolve => {
+      return new Promise<{ cancelled?: true }>((resolve, reject) => {
         const coalesce = new CoalesceBuffer();
         let targetReached = false;
-        let resolved = false;
+        let settled = false;
 
         function finish(result: { cancelled?: true }): void {
-          if (resolved) return;
-          resolved = true;
+          if (settled) return;
+          settled = true;
           resolve(result);
+        }
+
+        function failSeek(err: Error): void {
+          if (settled) return;
+          settled = true;
+          reject(err);
         }
 
         // Register cancellation hook so a subsequent seek can cancel this one
@@ -255,12 +261,6 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
         }
 
         function seekHandler(e: MessageEvent): void {
-          // Guard: if id no longer matches a newer seek has replaced us
-          if (seekId !== id) {
-            finish({ cancelled: true });
-            return;
-          }
-
           const msg = e.data as Record<string, unknown>;
 
           if (msg['type'] === 'events') {
@@ -295,8 +295,9 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
             cancelSeek = null;
             setHandler(mainHandler);
             setState('error');
-            emit('error', new Error(String(msg['message'])));
-            finish({});
+            const err = new Error(String(msg['message']));
+            emit('error', err);
+            failSeek(err);
           }
         }
 
@@ -312,7 +313,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
 
     prefetch(fromMs: number, toMs: number): void {
       if (fromMs > toMs) return;
-      if (state === 'ended' || state === 'idle') return;
+      if (state === 'ended') return;
       assertAlive();
       worker.postMessage({ type: 'prefetch', fromMs, toMs });
     },
