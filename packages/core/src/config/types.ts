@@ -79,6 +79,20 @@ export interface SessionRecorderConfigInput {
   captureEventsAt?: 'document' | 'window' | 'both';
   logLevel?: 'debug' | 'info' | 'warn' | 'error';
   plugins?: unknown[];
+  statsIntervalMs?: number;
+  observability?: {
+    enabled?: boolean;
+    captureNetwork?: boolean;
+    captureConsole?: boolean;
+    captureErrors?: boolean;
+    captureRequestBodies?: boolean;
+    captureResponseBodies?: boolean;
+    networkBodyMaxBytes?: number;
+    consoleArgMaxChars?: number;
+    ignoreConsolePatterns?: RegExp[];
+    ignoreNetworkUrls?: RegExp[];
+    errorCooldownMs?: number;
+  };
 }
 
 // Internal resolved type — every field present; internal code uses this exclusively.
@@ -121,4 +135,18 @@ export interface SessionRecorderConfig {
   captureEventsAt: 'document' | 'window' | 'both';
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   plugins: unknown[];
+  statsIntervalMs: number;
+  observability: {
+    enabled: boolean;
+    captureNetwork: boolean;
+    captureConsole: boolean;
+    captureErrors: boolean;
+    captureRequestBodies: boolean;
+    captureResponseBodies: boolean;
+    networkBodyMaxBytes: number;
+    consoleArgMaxChars: number;
+    ignoreConsolePatterns: RegExp[];
+    ignoreNetworkUrls: RegExp[];
+    errorCooldownMs: number;
+  };
 }

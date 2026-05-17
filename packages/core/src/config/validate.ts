@@ -53,4 +53,32 @@ export function validateConfig(config: SessionRecorderConfig): void {
       reason: 'Must be >= 0 (0 disables crash recovery)',
     });
   }
+
+  if (config.observability.networkBodyMaxBytes < 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'observability.networkBodyMaxBytes',
+      reason: 'Must be >= 0',
+    });
+  }
+
+  if (config.observability.consoleArgMaxChars < 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'observability.consoleArgMaxChars',
+      reason: 'Must be >= 0',
+    });
+  }
+
+  if (config.observability.errorCooldownMs < 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'observability.errorCooldownMs',
+      reason: 'Must be >= 0',
+    });
+  }
+
+  if (config.statsIntervalMs < 0) {
+    throw new RecorderError('invalid-config', {
+      field: 'statsIntervalMs',
+      reason: 'Must be >= 0',
+    });
+  }
 }

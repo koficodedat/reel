@@ -126,3 +126,67 @@ describe('resolveConfig — defaults and merging', () => {
     expect(cfg.logLevel).toBe('warn');
   });
 });
+
+describe('observability config validation', () => {
+  it('throws when networkBodyMaxBytes is negative', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ observability: { networkBodyMaxBytes: -1 } }),
+    );
+    expect(err).toBeInstanceOf(RecorderError);
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('observability.networkBodyMaxBytes');
+  });
+
+  it('throws when consoleArgMaxChars is negative', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ observability: { consoleArgMaxChars: -1 } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('observability.consoleArgMaxChars');
+  });
+
+  it('throws when errorCooldownMs is negative', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ observability: { errorCooldownMs: -1 } }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('observability.errorCooldownMs');
+  });
+
+  it('throws when statsIntervalMs is negative', () => {
+    const err = getConfigError(() =>
+      resolveConfig({ statsIntervalMs: -1 }),
+    );
+    expect(err.code).toBe('invalid-config');
+    expect(err.detail?.field).toBe('statsIntervalMs');
+  });
+
+  it('accepts statsIntervalMs: 0 (disables periodic stats)', () => {
+    expect(() => resolveConfig({ statsIntervalMs: 0 })).not.toThrow();
+  });
+
+  it('defaults observability.enabled to true for standard mode', () => {
+    const cfg = resolveConfig({ mode: 'standard' });
+    expect(cfg.observability.enabled).toBe(true);
+  });
+
+  it('defaults observability.enabled to false for lightweight mode', () => {
+    const cfg = resolveConfig({ mode: 'lightweight' });
+    expect(cfg.observability.enabled).toBe(false);
+  });
+
+  it('defaults statsIntervalMs to 10000', () => {
+    const cfg = resolveConfig({});
+    expect(cfg.statsIntervalMs).toBe(10000);
+  });
+
+  it('defaults captureRequestBodies to false', () => {
+    const cfg = resolveConfig({});
+    expect(cfg.observability.captureRequestBodies).toBe(false);
+  });
+
+  it('defaults networkBodyMaxBytes to 65536', () => {
+    const cfg = resolveConfig({});
+    expect(cfg.observability.networkBodyMaxBytes).toBe(65536);
+  });
+});

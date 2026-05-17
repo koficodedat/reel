@@ -43,10 +43,24 @@ export const BASE_DEFAULTS: SessionRecorderConfig = {
   captureEventsAt: 'both',
   logLevel: 'warn',
   plugins: [],
+  statsIntervalMs: 10000,
+  observability: {
+    enabled: true,
+    captureNetwork: true,
+    captureConsole: true,
+    captureErrors: true,
+    captureRequestBodies: false,
+    captureResponseBodies: false,
+    networkBodyMaxBytes: 65536,
+    consoleArgMaxChars: 1024,
+    ignoreConsolePatterns: [],
+    ignoreNetworkUrls: [],
+    errorCooldownMs: 5000,
+  },
 };
 
 export const MODE_PRESETS: Record<SessionRecorderConfig['mode'], DeepPartial<SessionRecorderConfig>> = {
-  lightweight: { canvas: { enabled: false, webgl: false } },
+  lightweight: { canvas: { enabled: false, webgl: false }, observability: { enabled: false } },
   standard:    { canvas: { enabled: true,  webgl: false } },
   full:        { canvas: { enabled: true,  webgl: true  } },
   debug:       { canvas: { enabled: true,  webgl: true  }, logLevel: 'debug' },
