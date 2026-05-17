@@ -10,7 +10,10 @@
     "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "outDir": "dist"
+    "outDir": "dist",
+    "paths": {
+      "@reel/core": ["../core/src/index.ts"]
+    }
   },
   "include": ["src", "test"]
 }
