@@ -370,6 +370,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       if (state === 'destroyed') return;
       setState('destroyed');
       clock.pause();
+      cancelSeek?.();
       if (readyTimeout !== null) { clearTimeout(readyTimeout); readyTimeout = null; }
       worker.postMessage({ type: 'destroy' });
       worker.terminate();
