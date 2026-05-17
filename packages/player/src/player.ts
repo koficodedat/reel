@@ -5,6 +5,15 @@ import { createIframe, initDoc } from './iframe.js';
 import { CoalesceBuffer, applyCoalesceOrder } from './coalesce.js';
 import type { RecordingEvent } from '@reel/core';
 
+// ── Worker → player message protocol ─────────────────────────────────────────
+
+type WReadyMsg       = { type: 'ready' };
+type WSessionMetaMsg = { type: 'session-meta'; lastChunkIndex: number; startedAt: number; stoppedAt?: number; url: string };
+type WEventsMsg      = { type: 'events'; events: RecordingEvent[]; chunkIndex: number; coveredUntilMs: number };
+type WExhaustedMsg   = { type: 'exhausted' };
+type WErrorMsg       = { type: 'error'; message: string };
+type OutMsg = WReadyMsg | WSessionMetaMsg | WEventsMsg | WExhaustedMsg | WErrorMsg;
+
 export type PlayerState =
   | 'idle' | 'loading' | 'ready' | 'playing' | 'paused'
   | 'buffering' | 'ended' | 'error' | 'destroyed';
@@ -139,49 +148,42 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
   }, 5000);
 
   function mainHandler(e: MessageEvent): void {
-    const msg = e.data as Record<string, unknown>;
+    const msg = e.data as OutMsg;
 
-    if (msg['type'] === 'ready') {
+    if (msg.type === 'ready') {
       if (readyTimeout !== null) { clearTimeout(readyTimeout); readyTimeout = null; }
       worker.postMessage({ type: 'init', sessionId: config.session.sessionId, prefetchChunks });
       // Stay in 'loading' — waiting for events with full-snapshot
       return;
     }
 
-    if (msg['type'] === 'session-meta') {
-      const startedAt = msg['startedAt'] as number | undefined;
-      const stoppedAt = msg['stoppedAt'] as number | undefined;
-      const url = msg['url'] as string | undefined;
-      if (url) sessionUrl = url;
-      if (startedAt !== undefined && stoppedAt !== undefined && stoppedAt > startedAt) {
-        duration = Math.max(duration, stoppedAt - startedAt);
+    if (msg.type === 'session-meta') {
+      if (msg.url) sessionUrl = msg.url;
+      if (msg.stoppedAt !== undefined && msg.stoppedAt > msg.startedAt) {
+        duration = Math.max(duration, msg.stoppedAt - msg.startedAt);
       }
       return;
     }
 
-    if (msg['type'] === 'events') {
-      const events = msg['events'] as RecordingEvent[];
-      const chunkIndex = msg['chunkIndex'] as number;
-      const coveredUntilMs = msg['coveredUntilMs'] as number;
-
-      if (state === 'loading' && events.some(ev => ev.type === 'full-snapshot')) {
-        scheduler.push(events, coveredUntilMs);
+    if (msg.type === 'events') {
+      if (state === 'loading' && msg.events.some(ev => ev.type === 'full-snapshot')) {
+        scheduler.push(msg.events, msg.coveredUntilMs);
         if (t0 === null) t0 = scheduler.getT0();
-        if (coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, coveredUntilMs - t0);
+        if (msg.coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, msg.coveredUntilMs - t0);
         scheduler.tick(0);
         setState('ready');
         emit('ready');
       } else {
-        scheduler.push(events, coveredUntilMs);
+        scheduler.push(msg.events, msg.coveredUntilMs);
         if (t0 === null) t0 = scheduler.getT0();
-        if (coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, coveredUntilMs - t0);
+        if (msg.coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, msg.coveredUntilMs - t0);
       }
 
-      worker.postMessage({ type: 'consumed', chunkIndex });
+      worker.postMessage({ type: 'consumed', chunkIndex: msg.chunkIndex });
       return;
     }
 
-    if (msg['type'] === 'exhausted') {
+    if (msg.type === 'exhausted') {
       scheduler.markExhausted();
       if (state === 'playing' || state === 'buffering') {
         scheduler.tick(clock.getTime());
@@ -189,10 +191,10 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       return;
     }
 
-    if (msg['type'] === 'error') {
+    if (msg.type === 'error') {
       if (state === 'destroyed') return;
       setState('error');
-      emit('error', new Error(String(msg['message'])));
+      emit('error', new Error(msg.message));
     }
   }
 
@@ -286,15 +288,13 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
         }
 
         function seekHandler(e: MessageEvent): void {
-          const msg = e.data as Record<string, unknown>;
+          const msg = e.data as OutMsg;
 
-          if (msg['type'] === 'events') {
-            const events = msg['events'] as RecordingEvent[];
-            const chunkIndex = msg['chunkIndex'] as number;
-            worker.postMessage({ type: 'consumed', chunkIndex });
+          if (msg.type === 'events') {
+            worker.postMessage({ type: 'consumed', chunkIndex: msg.chunkIndex });
 
             if (!targetReached) {
-              for (const ev of events) {
+              for (const ev of msg.events) {
                 const sessionTime = t0 !== null && hasTs(ev) ? ev.ts - t0 : 0;
                 if (sessionTime <= ms) {
                   coalesce.push(ev);
@@ -311,17 +311,17 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
             return;
           }
 
-          if (msg['type'] === 'exhausted') {
+          if (msg.type === 'exhausted') {
             completeSeek();
             return;
           }
 
-          if (msg['type'] === 'error') {
+          if (msg.type === 'error') {
             if (state === 'destroyed') return;
             cancelSeek = null;
             setHandler(mainHandler);
             setState('error');
-            const err = new Error(String(msg['message']));
+            const err = new Error(msg.message);
             emit('error', err);
             failSeek(err);
           }
