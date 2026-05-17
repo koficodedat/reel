@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createPlayer } from '../../src/player.js';
-import type { RecordingEvent } from '@reel/core';
+import type { RecordingEvent, FullSnapshotEvent } from '@reel/core';
 
 class MockWorker extends EventTarget {
   readonly postMessage = vi.fn();
@@ -16,7 +16,7 @@ vi.stubGlobal('Worker', vi.fn().mockImplementation(() => {
   return mockWorker;
 }));
 
-const snapshot: RecordingEvent = {
+const snapshot: FullSnapshotEvent = {
   type: 'full-snapshot',
   node: { nodeType: 1, nodeId: 1, tagName: 'html', childNodes: [
     { nodeType: 1, nodeId: 2, tagName: 'head', childNodes: [] },
