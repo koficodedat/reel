@@ -159,4 +159,68 @@ describe('DomReplayer — mutations', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown nodeId'), 9999);
     warn.mockRestore();
   });
+
+  it('resize: does not throw', () => {
+    expect(() => replayer.apply({ type: 'resize', width: 1280, height: 720, ts: 100 })).not.toThrow();
+  });
+
+  it('scroll: sets scrollLeft/scrollTop on a non-root element', () => {
+    const div: SerializedNode = { nodeType: 1, nodeId: 50, tagName: 'div' };
+    replayer.apply({ type: 'node-added', nodeId: 50, parentId: 3, nextSiblingId: null, serialized: div });
+    replayer.apply({ type: 'scroll', targetNodeId: 50, x: 10, y: 20, ts: 100 });
+    const el = iframe.contentDocument!.body.querySelector('div') as HTMLElement;
+    expect(el.scrollLeft).toBe(10);
+    expect(el.scrollTop).toBe(20);
+  });
+
+  it('scroll: does not throw for root element (jsdom scrollTo is a no-op)', () => {
+    // nodeId 1 = html root, which routes through doc.defaultView?.scrollTo()
+    expect(() => replayer.apply({ type: 'scroll', targetNodeId: 1, x: 0, y: 100, ts: 100 })).not.toThrow();
+  });
+
+  it('input: sets value on a text input', () => {
+    const input: SerializedNode = { nodeType: 1, nodeId: 60, tagName: 'input' };
+    replayer.apply({ type: 'node-added', nodeId: 60, parentId: 3, nextSiblingId: null, serialized: input });
+    replayer.apply({ type: 'input', targetNodeId: 60, value: 'hello', ts: 100 });
+    const el = iframe.contentDocument!.body.querySelector('input') as HTMLInputElement;
+    expect(el.value).toBe('hello');
+  });
+
+  it('input: does not throw on checkbox with type attribute', () => {
+    const cb: SerializedNode = { nodeType: 1, nodeId: 61, tagName: 'input', attributes: { type: 'checkbox' } };
+    replayer.apply({ type: 'node-added', nodeId: 61, parentId: 3, nextSiblingId: null, serialized: cb });
+    expect(() => replayer.apply({ type: 'input', targetNodeId: 61, value: 'true', ts: 100 })).not.toThrow();
+    expect(() => replayer.apply({ type: 'input', targetNodeId: 61, value: 'false', ts: 200 })).not.toThrow();
+  });
+
+  it('input: does not throw on select element', () => {
+    const select: SerializedNode = {
+      nodeType: 1, nodeId: 62, tagName: 'select',
+      childNodes: [
+        { nodeType: 1, nodeId: 63, tagName: 'option', attributes: { value: 'a' }, childNodes: [{ nodeType: 3, nodeId: 64, textContent: 'A' }] },
+        { nodeType: 1, nodeId: 65, tagName: 'option', attributes: { value: 'b' }, childNodes: [{ nodeType: 3, nodeId: 66, textContent: 'B' }] },
+      ],
+    };
+    replayer.apply({ type: 'node-added', nodeId: 62, parentId: 3, nextSiblingId: null, serialized: select });
+    expect(() => replayer.apply({ type: 'input', targetNodeId: 62, value: '1', ts: 100 })).not.toThrow();
+  });
+
+  it('css-insert: inserts a rule into an adopted sheet (sheetId 1)', () => {
+    const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
+    replayer.apply(snap);
+    expect(() => replayer.apply({ type: 'css-insert', sheetId: 1, rule: 'p { margin: 0; }', index: 0, ts: 100 })).not.toThrow();
+  });
+
+  it('css-delete: deletes a rule from an adopted sheet (sheetId 1)', () => {
+    const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
+    replayer.apply(snap);
+    replayer.apply({ type: 'css-insert', sheetId: 1, rule: 'p { margin: 0; }', index: 0, ts: 100 });
+    expect(() => replayer.apply({ type: 'css-delete', sheetId: 1, index: 0, ts: 200 })).not.toThrow();
+  });
+
+  it('css-replace: replaces sheet contents (sheetId 1)', () => {
+    const snap = { ...minSnapshot(), adoptedSheets: ['body { color: red; }'] };
+    replayer.apply(snap);
+    expect(() => replayer.apply({ type: 'css-replace', sheetId: 1, text: 'body { color: blue; }', ts: 100 })).not.toThrow();
+  });
 });

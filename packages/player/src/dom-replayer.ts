@@ -100,10 +100,18 @@ export class DomReplayer {
       case 'input': {
         const el = this.#nodeMap.get(event.targetNodeId) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | undefined;
         if (!el) return;
-        if (el instanceof HTMLInputElement && el.type === 'checkbox') {
-          el.checked = event.value === 'true';
+        if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.getAttribute('type') === 'checkbox')) {
+          const shouldBeChecked = event.value === 'true';
+          // Set attribute first, then property
+          if (shouldBeChecked) {
+            el.setAttribute('checked', '');
+          } else {
+            el.removeAttribute('checked');
+          }
+          el.checked = shouldBeChecked;
         } else if (el instanceof HTMLSelectElement) {
-          el.selectedIndex = parseInt(event.value, 10);
+          const idx = parseInt(event.value, 10);
+          el.selectedIndex = idx;
         } else {
           (el as HTMLInputElement | HTMLTextAreaElement).value = event.value;
         }
