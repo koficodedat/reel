@@ -146,7 +146,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       const stoppedAt = msg['stoppedAt'] as number | undefined;
       const url = msg['url'] as string | undefined;
       if (url) sessionUrl = url;
-      if (startedAt !== undefined && stoppedAt !== undefined) {
+      if (startedAt !== undefined && stoppedAt !== undefined && stoppedAt > startedAt) {
         duration = Math.max(duration, stoppedAt - startedAt);
       }
       return;
