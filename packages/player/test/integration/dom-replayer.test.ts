@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DomReplayer } from '../../src/dom-replayer.js';
 import { initDoc } from '../../src/iframe.js';
-import type { RecordingEvent, FullSnapshotEvent, SerializedNode } from '@reel/core/src/recording/events.js';
+import type { RecordingEvent, FullSnapshotEvent, SerializedNode } from '@reel/core';
 
 function makeContainer() {
   const container = document.createElement('div');

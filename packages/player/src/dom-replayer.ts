@@ -1,4 +1,4 @@
-import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState } from '@reel/core/src/recording/events.js';
+import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState } from '@reel/core';
 import { applyLetterbox, initDoc } from './iframe.js';
 
 export interface DomReplayerOptions {

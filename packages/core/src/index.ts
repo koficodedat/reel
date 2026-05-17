@@ -9,3 +9,4 @@ export type { Ts, At, Ms } from './types/timestamps.js';
 export { encode, decode, decodeChunk } from './transport/codec.js';
 export { openDB, readSessionChunks, listSessions, readChunk, getSession, getLastChunkIndex } from './storage/idb.js';
 export type { SessionHeader } from './storage/idb.js';
+export type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState } from './recording/events.js';
