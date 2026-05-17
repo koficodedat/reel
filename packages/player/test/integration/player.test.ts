@@ -417,3 +417,13 @@ describe('error after destroy', () => {
     expect(player.getState()).toBe('destroyed');
   });
 });
+
+describe('buffering transitions', () => {
+  it.skip('buffering → paused when pause() called during buffering [jsdom limitation]', () => {
+    // The pause()-from-buffering branch (player.ts line ~219) cannot be reached via the
+    // public API in jsdom: Scheduler only fires onBuffering when tick() runs with an
+    // empty queue while not-yet-exhausted, which requires requestAnimationFrame
+    // (unavailable in jsdom). Covered structurally by code review; re-enable with a
+    // Playwright e2e test in Phase 1.11.
+  });
+});
