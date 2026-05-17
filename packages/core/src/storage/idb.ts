@@ -94,6 +94,34 @@ export function getLastChunkIndex(db: IDBDatabase, sessionId: string): Promise<n
   });
 }
 
+export function readChunk(
+  db: IDBDatabase,
+  sessionId: string,
+  chunkIndex: number,
+): Promise<Uint8Array | undefined> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chunks', 'readonly');
+    const req = tx.objectStore('chunks').get([sessionId, chunkIndex]);
+    req.onsuccess = () => {
+      const record = req.result as { sessionId: string; chunkIndex: number; data: Uint8Array } | undefined;
+      resolve(record?.data);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export function getSession(
+  db: IDBDatabase,
+  sessionId: string,
+): Promise<SessionHeader | undefined> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readonly');
+    const req = tx.objectStore('sessions').get(sessionId);
+    req.onsuccess = () => resolve(req.result as SessionHeader | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export function deleteSession(db: IDBDatabase, sessionId: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['sessions', 'chunks'], 'readwrite');
