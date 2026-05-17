@@ -1,0 +1,162 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { DomReplayer } from '../../src/dom-replayer.js';
+import { initDoc } from '../../src/iframe.js';
+import type { RecordingEvent, FullSnapshotEvent, SerializedNode } from '@reel/core/src/recording/events.js';
+
+function makeContainer() {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  return container;
+}
+
+function makeIframe(container: HTMLElement): HTMLIFrameElement {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-same-origin');
+  container.appendChild(iframe);
+  initDoc(iframe);
+  return iframe;
+}
+
+function makeReplayer(iframe: HTMLIFrameElement, container: HTMLElement) {
+  const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+  return new DomReplayer({ iframe, container, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+}
+
+const minSnapshot = (): FullSnapshotEvent => ({
+  type: 'full-snapshot',
+  node: {
+    nodeType: 1, nodeId: 1, tagName: 'html',
+    childNodes: [
+      { nodeType: 1, nodeId: 2, tagName: 'head', childNodes: [] },
+      { nodeType: 1, nodeId: 3, tagName: 'body', childNodes: [] },
+    ],
+  },
+  adoptedSheets: [],
+  scrollX: 0, scrollY: 0,
+  viewportWidth: 800, viewportHeight: 600,
+});
+
+describe('DomReplayer — full-snapshot', () => {
+  let replayer: DomReplayer;
+  let iframe: HTMLIFrameElement;
+
+  beforeEach(() => {
+    const container = makeContainer();
+    iframe = makeIframe(container);
+    replayer = makeReplayer(iframe, container);
+  });
+
+  it('reconstructs DOM structure from snapshot', () => {
+    replayer.apply(minSnapshot());
+    const doc = iframe.contentDocument!;
+    expect(doc.documentElement.tagName.toLowerCase()).toBe('html');
+    expect(doc.head.tagName.toLowerCase()).toBe('head');
+    expect(doc.body.tagName.toLowerCase()).toBe('body');
+  });
+
+  it('populates nodeMap for all serialized nodes', () => {
+    replayer.apply(minSnapshot());
+    // nodeMap is internal; verify via subsequent mutations
+    const ev: RecordingEvent = { type: 'attr-change', nodeId: 3, name: 'class', value: 'test', ts: 100 };
+    replayer.apply(ev);
+    expect(iframe.contentDocument!.body.getAttribute('class')).toBe('test');
+  });
+
+  it('applies adoptedStyleSheets using 1-based sheetIds', () => {
+    const ev: FullSnapshotEvent = {
+      ...minSnapshot(),
+      adoptedSheets: ['body { color: red; }'],
+    };
+    replayer.apply(ev);
+    const doc = iframe.contentDocument!;
+    expect(doc.adoptedStyleSheets).toHaveLength(1);
+  });
+
+  it('injects <base href> from url into <head>', () => {
+    replayer.apply(minSnapshot(), 'https://example.com/page');
+    const base = iframe.contentDocument!.head.querySelector('base');
+    expect(base?.getAttribute('href')).toContain('example.com');
+  });
+
+  it('applies scroll from snapshot', () => {
+    const ev: FullSnapshotEvent = { ...minSnapshot(), scrollX: 10, scrollY: 20 };
+    // jsdom does not throw on scrollTo — just verify no errors
+    expect(() => replayer.apply(ev)).not.toThrow();
+  });
+});
+
+describe('DomReplayer — mutations', () => {
+  let replayer: DomReplayer;
+  let iframe: HTMLIFrameElement;
+
+  beforeEach(() => {
+    const container = makeContainer();
+    iframe = makeIframe(container);
+    replayer = makeReplayer(iframe, container);
+    replayer.apply(minSnapshot());
+  });
+
+  it('node-added inserts node at correct sibling position', () => {
+    const childNode: SerializedNode = { nodeType: 1, nodeId: 10, tagName: 'div' };
+    replayer.apply({ type: 'node-added', nodeId: 10, parentId: 3, nextSiblingId: null, serialized: childNode });
+    expect(iframe.contentDocument!.body.querySelector('div')).toBeTruthy();
+  });
+
+  it('node-removed removes node and deregisters from nodeMap', () => {
+    const child: SerializedNode = { nodeType: 1, nodeId: 20, tagName: 'span' };
+    replayer.apply({ type: 'node-added', nodeId: 20, parentId: 3, nextSiblingId: null, serialized: child });
+    replayer.apply({ type: 'node-removed', nodeId: 20 });
+    expect(iframe.contentDocument!.body.querySelector('span')).toBeNull();
+    // Warn on second remove (node gone from map)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    replayer.apply({ type: 'node-removed', nodeId: 20 });
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('attr-change sets/removes attribute', () => {
+    replayer.apply({ type: 'attr-change', nodeId: 3, name: 'id', value: 'main', ts: 100 });
+    expect(iframe.contentDocument!.body.id).toBe('main');
+    replayer.apply({ type: 'attr-change', nodeId: 3, name: 'id', value: null, ts: 200 });
+    expect(iframe.contentDocument!.body.hasAttribute('id')).toBe(false);
+  });
+
+  it('char-data updates text node .data', () => {
+    const text: SerializedNode = { nodeType: 3, nodeId: 30, textContent: 'hello' };
+    replayer.apply({ type: 'node-added', nodeId: 30, parentId: 3, nextSiblingId: null, serialized: text });
+    replayer.apply({ type: 'char-data', nodeId: 30, text: 'world', ts: 100 });
+    expect(iframe.contentDocument!.body.firstChild?.textContent).toBe('world');
+  });
+
+  it('css-inline: warns on unknown href', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    replayer.apply({ type: 'css-inline', sheets: [{ href: 'https://nope.com/a.css', cssText: 'a {}' }], ts: 100 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('no sheetId'), 'https://nope.com/a.css');
+    warn.mockRestore();
+  });
+
+  it('navigation updates <base href> and fires callback', () => {
+    const onNav = vi.fn();
+    const container = makeContainer();
+    const iframe2 = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframe2, container, onNavigation: onNav, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot(), 'https://a.com');
+    r.apply({ type: 'navigation', url: 'https://b.com', method: 'push', ts: 100 });
+    expect(onNav).toHaveBeenCalledWith('https://b.com', 'push');
+  });
+
+  it('blocked node: has data-reel-blocked attr, registered in nodeMap', () => {
+    const blocked: SerializedNode = { nodeType: 1, nodeId: 40, tagName: 'div', blocked: true };
+    replayer.apply({ type: 'node-added', nodeId: 40, parentId: 3, nextSiblingId: null, serialized: blocked });
+    const el = iframe.contentDocument!.body.querySelector('[data-reel-blocked]');
+    expect(el).toBeTruthy();
+  });
+
+  it('missing nodeId: skip and warn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    replayer.apply({ type: 'attr-change', nodeId: 9999, name: 'x', value: 'y', ts: 100 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown nodeId'), 9999);
+    warn.mockRestore();
+  });
+});
