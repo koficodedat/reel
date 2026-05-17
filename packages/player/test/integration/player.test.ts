@@ -1,0 +1,236 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createPlayer } from '../../src/player.js';
+import type { Player, FullSnapshotEvent } from '../../src/index.js';
+import type { RecordingEvent } from '@reel/core';
+
+// ── Worker mock ───────────────────────────────────────────────────────────────
+
+class MockWorker extends EventTarget {
+  readonly postMessage = vi.fn();
+  readonly terminate = vi.fn();
+  simulateMessage(data: unknown) {
+    this.dispatchEvent(new MessageEvent('message', { data }));
+  }
+}
+
+let mockWorker: MockWorker;
+vi.stubGlobal('Worker', vi.fn().mockImplementation(() => {
+  mockWorker = new MockWorker();
+  return mockWorker;
+}));
+
+// ── Test fixtures ─────────────────────────────────────────────────────────────
+
+const snapshot: FullSnapshotEvent = {
+  type: 'full-snapshot',
+  node: {
+    nodeType: 1, nodeId: 1, tagName: 'html',
+    childNodes: [
+      { nodeType: 1, nodeId: 2, tagName: 'head', childNodes: [] },
+      { nodeType: 1, nodeId: 3, tagName: 'body', childNodes: [] },
+    ],
+  },
+  adoptedSheets: [],
+  scrollX: 0, scrollY: 0,
+  viewportWidth: 800, viewportHeight: 600,
+};
+
+const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+
+function makePlayer() {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const player = createPlayer(container, {
+    session: { sessionId: 'test-session' },
+    ResizeObserverCtor: NoopRO,
+  });
+  return { player, container };
+}
+
+function bootPlayer(player: Player) {
+  mockWorker.simulateMessage({ type: 'ready' });
+  mockWorker.simulateMessage({ type: 'session-meta', lastChunkIndex: 0 });
+  mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+}
+
+afterEach(() => {
+  document.body.innerHTML = '';
+  vi.clearAllMocks();
+});
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+describe('createPlayer — loading → ready', () => {
+  it('starts in loading state', () => {
+    const { player } = makePlayer();
+    expect(player.getState()).toBe('loading');
+  });
+
+  it('transitions to ready after full-snapshot applied, fires ready event', () => {
+    const { player } = makePlayer();
+    const onReady = vi.fn();
+    player.on('ready', onReady);
+    bootPlayer(player);
+    expect(player.getState()).toBe('ready');
+    expect(onReady).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends init message to worker with sessionId and prefetchChunks', () => {
+    makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    expect(mockWorker.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'init', sessionId: 'test-session',
+    }));
+  });
+});
+
+describe('play / pause', () => {
+  let player: Player;
+  beforeEach(() => { ({ player } = makePlayer()); bootPlayer(player); });
+
+  it('play() from ready → playing, fires play event', () => {
+    const onPlay = vi.fn();
+    player.on('play', onPlay);
+    player.play();
+    expect(player.getState()).toBe('playing');
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it('pause() from playing → paused, fires pause event', () => {
+    player.play();
+    const onPause = vi.fn();
+    player.on('pause', onPause);
+    player.pause();
+    expect(player.getState()).toBe('paused');
+    expect(onPause).toHaveBeenCalledTimes(1);
+  });
+
+  it('play() from paused → playing', () => {
+    player.play();
+    player.pause();
+    player.play();
+    expect(player.getState()).toBe('playing');
+  });
+});
+
+describe('seek()', () => {
+  let player: Player;
+  beforeEach(() => { ({ player } = makePlayer()); bootPlayer(player); });
+
+  it('seek(0) → loading → ready, fires seeked', async () => {
+    const onSeeked = vi.fn();
+    player.on('seeked', onSeeked);
+    const p = player.seek(0);
+    expect(player.getState()).toBe('loading');
+    // Simulate worker responding to seek
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await p;
+    expect(player.getState()).toBe('ready');
+    expect(onSeeked).toHaveBeenCalledWith(expect.objectContaining({ currentTime: expect.any(Number) }));
+  });
+
+  it('seek(NaN) rejects with TypeError', async () => {
+    await expect(player.seek(NaN)).rejects.toThrow(TypeError);
+  });
+
+  it('seek(-100) is clamped to 0 and resolves', async () => {
+    const p = player.seek(-100);
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await expect(p).resolves.toEqual({});
+  });
+
+  it('concurrent seek: superseded seek resolves with { cancelled: true }', async () => {
+    const p1 = player.seek(1000);
+    const p2 = player.seek(2000);
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ cancelled: true });
+    expect(r2).toEqual({});
+  });
+});
+
+describe('speed', () => {
+  it('setSpeed(100) is clamped to 16', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.setSpeed(100);
+    expect(player.getStats().speed).toBe(16);
+  });
+
+  it('setSpeed(0) is clamped to 0.25', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.setSpeed(0);
+    expect(player.getStats().speed).toBe(0.25);
+  });
+});
+
+describe('ended state', () => {
+  it('exhausted + queue drained → ended, fires ended', async () => {
+    const { player } = makePlayer();
+    const onEnded = vi.fn();
+    player.on('ended', onEnded);
+    bootPlayer(player);
+    player.play();
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    // Need one rAF tick to drain queue; scheduler will fire onEnded
+    await new Promise(r => setTimeout(r, 0));
+    expect(onEnded).toHaveBeenCalledTimes(1);
+    expect(player.getState()).toBe('ended');
+  });
+});
+
+describe('error state', () => {
+  it('worker error → error state, fires error event', () => {
+    const { player } = makePlayer();
+    const onError = vi.fn();
+    player.on('error', onError);
+    mockWorker.simulateMessage({ type: 'ready' });
+    mockWorker.simulateMessage({ type: 'error', message: 'session not found' });
+    expect(player.getState()).toBe('error');
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+  });
+
+  it('methods (except getState/getStats/destroy) throw in error state', () => {
+    const { player } = makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    mockWorker.simulateMessage({ type: 'error', message: 'fail' });
+    expect(() => player.play()).toThrow('player error');
+    expect(() => player.pause()).toThrow('player error');
+    expect(player.getState()).toBe('error');
+  });
+});
+
+describe('destroy()', () => {
+  it('removes iframe from container, terminates worker, state → destroyed', () => {
+    const { player, container } = makePlayer();
+    bootPlayer(player);
+    player.destroy();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(mockWorker.terminate).toHaveBeenCalled();
+    expect(player.getState()).toBe('destroyed');
+  });
+
+  it('methods after destroy() (except getState/getStats) throw', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    player.destroy();
+    expect(() => player.play()).toThrow('player destroyed');
+    expect(() => player.pause()).toThrow('player destroyed');
+  });
+});
+
+describe('getStats()', () => {
+  it('returns correct state, speed, bufferedUntil', () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    const stats = player.getStats();
+    expect(stats.state).toBe('ready');
+    expect(stats.speed).toBe(1);
+    expect(typeof stats.currentTime).toBe('number');
+    expect(typeof stats.bufferedUntil).toBe('number');
+  });
+});

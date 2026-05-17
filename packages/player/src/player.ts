@@ -1,0 +1,355 @@
+import { ReplayClock } from './clock.js';
+import { Scheduler, hasTs } from './scheduler.js';
+import { DomReplayer } from './dom-replayer.js';
+import { createIframe, initDoc } from './iframe.js';
+import { CoalesceBuffer, applyCoalesceOrder } from './coalesce.js';
+import type { RecordingEvent } from '@reel/core';
+
+export type PlayerState =
+  | 'idle' | 'loading' | 'ready' | 'playing' | 'paused'
+  | 'buffering' | 'ended' | 'error' | 'destroyed';
+
+export type SessionRef = { sessionId: string };
+
+export interface PlayerConfig {
+  session: SessionRef;
+  prefetchChunks?: number;
+  speed?: number;
+  fastForwardCoalesce?: boolean;
+  ResizeObserverCtor?: typeof ResizeObserver;
+}
+
+export interface PlayerStats {
+  state: PlayerState;
+  currentTime: number;
+  duration: number;
+  speed: number;
+  bufferedUntil: number;
+}
+
+export interface Player {
+  play(): void;
+  pause(): void;
+  seek(ms: number): Promise<{ cancelled?: true }>;
+  setSpeed(rate: number): void;
+  prefetch(fromMs: number, toMs: number): void;
+  getState(): PlayerState;
+  getStats(): PlayerStats;
+  on(event: string, handler: (...args: unknown[]) => void): this;
+  off(event: string, handler: (...args: unknown[]) => void): this;
+  destroy(): void;
+}
+
+export function createPlayer(container: HTMLElement, config: PlayerConfig): Player {
+  const prefetchChunks = config.prefetchChunks ?? 2;
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  // Start in 'loading' — waiting for worker 'ready' message
+  let state: PlayerState = 'loading';
+  let t0: number | null = null;
+  let duration = 0;
+  let seekId = 0;
+  let sessionUrl = '';
+
+  const { iframe, destroy: destroyIframe } =
+    createIframe(container, config.ResizeObserverCtor);
+
+  function emit(event: string, ...args: unknown[]): void {
+    listeners.get(event)?.forEach(h => h(...args));
+  }
+
+  function setState(s: PlayerState): void { state = s; }
+
+  function assertAlive(): void {
+    if (state === 'destroyed') throw new Error('player destroyed');
+    if (state === 'error') throw new Error('player error');
+  }
+
+  // ── Scheduler ───────────────────────────────────────────────────────────────
+
+  const scheduler = new Scheduler({
+    onEvent(event) { replayer.apply(event, sessionUrl); },
+    onBuffering() {
+      if (state !== 'playing') return;
+      setState('buffering');
+      clock.pause();
+      emit('buffering');
+    },
+    onBufferingResolved() {
+      if (state !== 'buffering') return;
+      setState('playing');
+      clock.play();
+      emit('buffering-resolved');
+    },
+    onEnded() {
+      setState('ended');
+      clock.pause();
+      emit('ended');
+    },
+  });
+
+  // ── Clock ────────────────────────────────────────────────────────────────────
+
+  const clock = new ReplayClock();
+  clock.onTick(() => {
+    if (state !== 'playing') return;
+    scheduler.tick(clock.getTime());
+  });
+
+  // ── DomReplayer ───────────────────────────────────────────────────────────────
+
+  const replayer = new DomReplayer({
+    iframe,
+    container,
+    ResizeObserverCtor: config.ResizeObserverCtor,
+    onNavigation(url, method) { emit('navigation', { url, method }); },
+  });
+
+  // ── Worker ────────────────────────────────────────────────────────────────────
+
+  const worker = new Worker(
+    new URL('./worker/player-worker.ts', import.meta.url),
+    { type: 'module' },
+  );
+
+  // Active message handler — swapped during seek
+  let activeHandler: ((e: MessageEvent) => void) | null = null;
+  // Cancel callback for any in-flight seek
+  let cancelSeek: (() => void) | null = null;
+
+  function setHandler(fn: (e: MessageEvent) => void): void {
+    if (activeHandler !== null) {
+      (worker as unknown as EventTarget).removeEventListener('message', activeHandler as EventListenerOrEventListenerObject);
+    }
+    activeHandler = fn;
+    (worker as unknown as EventTarget).addEventListener('message', fn as EventListenerOrEventListenerObject);
+  }
+
+  let readyTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    setState('error');
+    worker.terminate();
+    emit('error', new Error('worker init timeout'));
+  }, 5000);
+
+  function mainHandler(e: MessageEvent): void {
+    const msg = e.data as Record<string, unknown>;
+
+    if (msg['type'] === 'ready') {
+      if (readyTimeout !== null) { clearTimeout(readyTimeout); readyTimeout = null; }
+      worker.postMessage({ type: 'init', sessionId: config.session.sessionId, prefetchChunks });
+      // Stay in 'loading' — waiting for events with full-snapshot
+      return;
+    }
+
+    if (msg['type'] === 'session-meta') {
+      return;
+    }
+
+    if (msg['type'] === 'events') {
+      const events = msg['events'] as RecordingEvent[];
+      const chunkIndex = msg['chunkIndex'] as number;
+      const coveredUntilMs = msg['coveredUntilMs'] as number;
+
+      if (state === 'loading' && events.some(ev => ev.type === 'full-snapshot')) {
+        scheduler.push(events, coveredUntilMs);
+        if (t0 === null) t0 = scheduler.getT0();
+        if (coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, coveredUntilMs - t0);
+        scheduler.tick(0);
+        setState('ready');
+        emit('ready');
+      } else {
+        scheduler.push(events, coveredUntilMs);
+        if (t0 === null) t0 = scheduler.getT0();
+        if (coveredUntilMs > 0 && t0 !== null) duration = Math.max(duration, coveredUntilMs - t0);
+      }
+
+      worker.postMessage({ type: 'consumed', chunkIndex });
+      return;
+    }
+
+    if (msg['type'] === 'exhausted') {
+      scheduler.markExhausted();
+      if (state === 'playing' || state === 'buffering') {
+        scheduler.tick(clock.getTime());
+      }
+      return;
+    }
+
+    if (msg['type'] === 'error') {
+      setState('error');
+      emit('error', new Error(String(msg['message'])));
+    }
+  }
+
+  setHandler(mainHandler);
+
+  // ── Public API ────────────────────────────────────────────────────────────────
+
+  const player: Player = {
+    play(): void {
+      if (state === 'loading' || state === 'ended') return;
+      assertAlive();
+      if (state === 'playing') return;
+      setState('playing');
+      clock.play();
+      emit('play');
+    },
+
+    pause(): void {
+      if (state === 'loading' || state === 'ended') return;
+      assertAlive();
+      if (state === 'paused') return;
+      if (state === 'buffering') { setState('paused'); return; }
+      setState('paused');
+      clock.pause();
+      emit('pause');
+    },
+
+    async seek(ms: number): Promise<{ cancelled?: true }> {
+      assertAlive();
+      if (!Number.isFinite(ms)) throw new TypeError('seek ms must be finite');
+      ms = Math.max(0, Math.min(ms, duration));
+
+      // Cancel any pending seek immediately
+      if (cancelSeek !== null) {
+        const cancel = cancelSeek;
+        cancelSeek = null;
+        cancel();
+      }
+
+      const id = ++seekId;
+      setState('loading');
+      scheduler.reset();
+      clock.pause();
+      worker.postMessage({ type: 'seek' });
+
+      initDoc(iframe);
+
+      return new Promise<{ cancelled?: true }>(resolve => {
+        const coalesce = new CoalesceBuffer();
+        let targetReached = false;
+        let resolved = false;
+
+        function finish(result: { cancelled?: true }): void {
+          if (resolved) return;
+          resolved = true;
+          resolve(result);
+        }
+
+        // Register cancellation hook so a subsequent seek can cancel this one
+        cancelSeek = () => {
+          setHandler(mainHandler);
+          finish({ cancelled: true });
+        };
+
+        function completeSeek(): void {
+          cancelSeek = null;
+          setHandler(mainHandler);
+          const ordered = applyCoalesceOrder(coalesce);
+          for (const ev of ordered) replayer.apply(ev, sessionUrl);
+          clock.setTime(ms);
+          scheduler.reset();
+          setState('ready');
+          emit('seeked', { currentTime: ms });
+          finish({});
+        }
+
+        function seekHandler(e: MessageEvent): void {
+          // Guard: if id no longer matches a newer seek has replaced us
+          if (seekId !== id) {
+            finish({ cancelled: true });
+            return;
+          }
+
+          const msg = e.data as Record<string, unknown>;
+
+          if (msg['type'] === 'events') {
+            const events = msg['events'] as RecordingEvent[];
+            const chunkIndex = msg['chunkIndex'] as number;
+            worker.postMessage({ type: 'consumed', chunkIndex });
+
+            if (!targetReached) {
+              for (const ev of events) {
+                const sessionTime = t0 !== null && hasTs(ev) ? ev.ts - t0 : 0;
+                if (sessionTime <= ms) {
+                  coalesce.push(ev);
+                } else {
+                  targetReached = true;
+                  break;
+                }
+              }
+            }
+
+            if (targetReached) {
+              completeSeek();
+            }
+            return;
+          }
+
+          if (msg['type'] === 'exhausted') {
+            completeSeek();
+            return;
+          }
+
+          if (msg['type'] === 'error') {
+            cancelSeek = null;
+            setHandler(mainHandler);
+            setState('error');
+            emit('error', new Error(String(msg['message'])));
+            finish({});
+          }
+        }
+
+        setHandler(seekHandler);
+      });
+    },
+
+    setSpeed(rate: number): void {
+      assertAlive();
+      rate = Math.max(0.25, Math.min(16, rate));
+      clock.setSpeed(rate);
+    },
+
+    prefetch(fromMs: number, toMs: number): void {
+      if (fromMs > toMs) return;
+      if (state === 'ended' || state === 'idle') return;
+      assertAlive();
+      worker.postMessage({ type: 'prefetch', fromMs, toMs });
+    },
+
+    getState(): PlayerState { return state; },
+
+    getStats(): PlayerStats {
+      return {
+        state,
+        currentTime: clock.getTime(),
+        duration,
+        speed: clock.speed,
+        bufferedUntil: scheduler.getBufferedUntil(),
+      };
+    },
+
+    on(event: string, handler: (...args: unknown[]) => void): Player {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(handler);
+      return player;
+    },
+
+    off(event: string, handler: (...args: unknown[]) => void): Player {
+      listeners.get(event)?.delete(handler);
+      return player;
+    },
+
+    destroy(): void {
+      if (state === 'destroyed') return;
+      setState('destroyed');
+      clock.pause();
+      if (readyTimeout !== null) { clearTimeout(readyTimeout); readyTimeout = null; }
+      worker.postMessage({ type: 'destroy' });
+      worker.terminate();
+      destroyIframe();
+    },
+  };
+
+  return player;
+}
