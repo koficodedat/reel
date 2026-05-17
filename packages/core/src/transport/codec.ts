@@ -408,8 +408,7 @@ export function encode(event: RecordingEvent): Uint8Array {
 
 // ── decode() ─────────────────────────────────────────────────────────────────
 
-export function decode(payload: Uint8Array): RecordingEvent {
-  const r = new Reader(payload);
+function decodeFromReader(r: Reader): RecordingEvent {
   const eventTypeId = r.u8();
   const flags = r.u8();
   const tsRaw = r.f64();
@@ -527,4 +526,17 @@ export function decode(payload: Uint8Array): RecordingEvent {
         `unknown eventType: 0x${eventTypeId.toString(16).padStart(2, '0')}`,
       );
   }
+}
+
+export function decode(payload: Uint8Array): RecordingEvent {
+  return decodeFromReader(new Reader(payload));
+}
+
+export function decodeChunk(chunk: Uint8Array): RecordingEvent[] {
+  const r = new Reader(chunk);
+  const events: RecordingEvent[] = [];
+  while (r.pos < chunk.byteLength) {
+    events.push(decodeFromReader(r));
+  }
+  return events;
 }
