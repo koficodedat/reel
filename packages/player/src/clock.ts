@@ -24,7 +24,7 @@ export class ReplayClock {
 
   getTime(): number {
     if (!this.#running) return this.#sessionAnchor;
-    const maxWallDelta = this.#maxCatchUpMs / this.#speed;
+    const maxWallDelta = this.#maxCatchUpMs / this.#speed; // convert session-time cap to wall-time units
     const effective = Math.min(this.#getNow(), this.#wallAnchor + maxWallDelta);
     return this.#sessionAnchor + (effective - this.#wallAnchor) * this.#speed;
   }

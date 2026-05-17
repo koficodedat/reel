@@ -71,17 +71,34 @@ describe('ReplayClock', () => {
     expect(clock.getTime()).toBe(300);
   });
 
+  it('setSpeed() while paused takes effect when play() resumes', () => {
+    const { clock, advanceMs } = makeClock();
+    clock.setSpeed(2);
+    clock.play();
+    advanceMs(300);
+    expect(clock.getTime()).toBe(600); // 300ms wall × 2× speed
+  });
+
   it('maxCatchUpMs clamp: large wall delta capped at 5000ms of session time', () => {
     const { clock, advanceMs } = makeClock();
     clock.play();
     advanceMs(60_000); // far beyond maxCatchUpMs
-    expect(clock.getTime()).toBe(5000); // capped at maxCatchUpMs
+    expect(clock.getTime()).toBe(5000); // cap is 5000ms of session time regardless of wall time
   });
 
   it('setTime() repositions the clock', () => {
     const { clock } = makeClock();
     clock.setTime(1234);
     expect(clock.getTime()).toBe(1234);
+  });
+
+  it('setTime() while running repositions without jump', () => {
+    const { clock, advanceMs } = makeClock();
+    clock.play();
+    advanceMs(500);
+    clock.setTime(1000);
+    advanceMs(200);
+    expect(clock.getTime()).toBe(1200); // repositioned to 1000, then 200ms more at 1×
   });
 
   it('onTick fires on each scheduled frame while running', () => {
