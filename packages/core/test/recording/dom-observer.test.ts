@@ -233,3 +233,52 @@ describe('DOMObserver — shadow mutation observation', () => {
     document.body.removeChild(host);
   });
 });
+
+describe('DOMObserver — pendingShadowHosts stale reference cleanup', () => {
+  it('clears pendingShadowHosts on insertion (normal path: attach before insert, then insert, then remove)', async () => {
+    // Create element and attach shadow BEFORE appending to DOM — goes into pendingShadowHosts.
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' });
+
+    // Insert into DOM — handleNodeAdded should remove from pendingShadowHosts and include shadow root.
+    document.body.appendChild(host);
+    await Promise.resolve();
+
+    const nodeAddedForHost = events.find(
+      e => e.type === 'node-added' && e.serialized?.tagName === 'div' && e.serialized?.shadowRoot,
+    );
+    expect(nodeAddedForHost).toBeDefined();
+
+    // Remove from DOM.
+    events.length = 0;
+    document.body.removeChild(host);
+    await Promise.resolve();
+
+    expect(events.some(e => e.type === 'node-removed')).toBe(true);
+
+    // Re-insert the same element; no second shadow-root event should be emitted
+    // because pendingShadowHosts was already cleared on first insertion.
+    events.length = 0;
+    document.body.appendChild(host);
+    await Promise.resolve();
+
+    const shadowEvents = events.filter(e => e.type === 'shadow-root');
+    expect(shadowEvents).toHaveLength(0);
+
+    document.body.removeChild(host);
+  });
+
+  it('disconnect() clears pendingShadowHosts for elements that were never inserted', () => {
+    // Attach shadow before insertion — element goes into pendingShadowHosts.
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' });
+
+    // Call disconnect() without ever inserting the element into the DOM.
+    // This should not throw and should clear the pending set.
+    expect(() => observer.disconnect()).not.toThrow();
+
+    // Reinstall so afterEach cleanup does not break.
+    observer = new DOMObserver(onSheetAdded, [], false, []);
+    observer.install();
+  });
+});

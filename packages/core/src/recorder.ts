@@ -397,6 +397,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       } else if (transport === 'message-channel' && spawnResult) {
         if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
         mcBuffer?.flushTick();
+        // Yield one tick so any in-flight mc-flush-ack can return a buffer before the final flush.
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        mcBuffer?.flushTick();
         const mcWorker = spawnResult.worker;
         await new Promise<void>(resolve => {
           const timer = setTimeout(resolve, cfg.worker.stopTimeoutMs);

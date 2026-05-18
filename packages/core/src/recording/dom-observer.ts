@@ -101,6 +101,14 @@ export class DOMObserver {
           const el = node as Element;
           if (!nodeRegistry.has(el)) continue;
           emit({ type: 'node-removed', nodeId: nodeRegistry.getId(el) });
+          // Clean up any pending shadow root that was never emitted (element removed before insertion).
+          if (this.pendingShadowHosts.has(el)) {
+            this.pendingShadowHosts.delete(el);
+            if (el.shadowRoot) {
+              const obs = this.shadowObservers.get(el.shadowRoot);
+              if (obs) { obs.disconnect(); this.shadowObservers.delete(el.shadowRoot); }
+            }
+          }
         }
         for (const node of record.addedNodes) {
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
