@@ -33,6 +33,8 @@ export function installRecording(config: SessionRecorderConfig): void {
   domObserver = new DOMObserver(
     (node) => cssObserver!.handleSheetAdded(node),
     config.privacy.blockSelectors,
+    config.privacy.maskInputs,
+    config.privacy.maskSelectors,
   );
   eventCapturer = new EventCapturer(config);
 

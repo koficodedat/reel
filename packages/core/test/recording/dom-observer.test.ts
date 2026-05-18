@@ -14,7 +14,7 @@ beforeEach(() => {
   dispatcher = { active: true, record: (e) => events.push(e) };
   globalDispatchers.add(dispatcher);
   onSheetAdded = vi.fn();
-  observer = new DOMObserver(onSheetAdded, []);
+  observer = new DOMObserver(onSheetAdded, [], false, []);
   observer.install();
 });
 
@@ -145,5 +145,62 @@ describe('DOMObserver — sheet detection', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(onSheetAdded).toHaveBeenCalledWith(style);
+  });
+});
+
+describe('DOMObserver — attachShadow patch', () => {
+  it('emits shadow-root event when attachShadow is called for an open shadow root after install()', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    host.attachShadow({ mode: 'open' });
+    await Promise.resolve();
+
+    const ev = events.find(e => e.type === 'shadow-root');
+    expect(ev).toBeDefined();
+    expect(ev!.type).toBe('shadow-root');
+
+    document.body.removeChild(host);
+  });
+
+  it('does NOT emit shadow-root event for closed shadow roots', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    host.attachShadow({ mode: 'closed' });
+    await Promise.resolve();
+
+    expect(events.filter(e => e.type === 'shadow-root')).toHaveLength(0);
+
+    document.body.removeChild(host);
+  });
+
+  it('disconnect() restores Element.prototype.attachShadow', () => {
+    // beforeEach already called install(), so the current fn is the patched (anonymous) version.
+    // After disconnect(), the original named fn should be restored.
+    const patchedFn = Element.prototype.attachShadow;
+    observer.disconnect();
+    expect(Element.prototype.attachShadow).not.toBe(patchedFn);
+    // reinstall for other tests
+    observer = new DOMObserver(onSheetAdded, [], false, []);
+    observer.install();
+  });
+});
+
+describe('DOMObserver — shadow mutation observation', () => {
+  it('mutations inside a shadow root are observed after attachShadow', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const sr = host.attachShadow({ mode: 'open' });
+    await Promise.resolve();
+    events.length = 0;
+
+    const inner = document.createElement('p');
+    sr.appendChild(inner);
+    await Promise.resolve();
+
+    expect(events.some(e => e.type === 'node-added')).toBe(true);
+
+    document.body.removeChild(host);
   });
 });

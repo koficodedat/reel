@@ -1,5 +1,6 @@
 import { nodeRegistry, sanitizeNode, sanitizeAttribute, serializeAttributes } from './node-registry.js';
 import { emit } from './emit.js';
+import { serializeNode } from './snapshot.js';
 import type { SerializedNode } from './events.js';
 
 function serializeElement(node: Element): SerializedNode {
@@ -8,10 +9,14 @@ function serializeElement(node: Element): SerializedNode {
 
 export class DOMObserver {
   private observer: MutationObserver;
+  private origAttachShadow: typeof Element.prototype.attachShadow | null = null;
+  private shadowObservers = new Map<ShadowRoot, MutationObserver>();
 
   constructor(
     private onSheetAdded: (node: HTMLStyleElement | HTMLLinkElement) => void,
     private blockSelectors: string[],
+    private maskInputs: boolean,
+    private maskSelectors: string[],
   ) {
     this.observer = new MutationObserver(this.handleMutations.bind(this));
   }
@@ -25,9 +30,57 @@ export class DOMObserver {
       characterDataOldValue: false,
       subtree: true,
     });
+    this.patchAttachShadow();
+    for (const el of Array.from(document.querySelectorAll('*'))) {
+      if (el.shadowRoot) this.watchShadowRoot(el.shadowRoot);
+    }
   }
 
-  disconnect(): void { this.observer.disconnect(); }
+  disconnect(): void {
+    this.observer.disconnect();
+    if (this.origAttachShadow) {
+      Element.prototype.attachShadow = this.origAttachShadow;
+      this.origAttachShadow = null;
+    }
+    for (const obs of this.shadowObservers.values()) obs.disconnect();
+    this.shadowObservers.clear();
+  }
+
+  private patchAttachShadow(): void {
+    const self = this;
+    this.origAttachShadow = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function(init) {
+      const shadowRoot = self.origAttachShadow!.call(this, init);
+      if (init.mode === 'open') self.observeShadowRoot(shadowRoot, this as Element);
+      return shadowRoot;
+    };
+  }
+
+  private watchShadowRoot(shadowRoot: ShadowRoot): void {
+    if (this.shadowObservers.has(shadowRoot)) return;
+    const obs = new MutationObserver(this.handleMutations.bind(this));
+    obs.observe(shadowRoot, {
+      childList: true, subtree: true,
+      attributes: true, attributeOldValue: false,
+      characterData: true, characterDataOldValue: false,
+    });
+    this.shadowObservers.set(shadowRoot, obs);
+  }
+
+  private observeShadowRoot(shadowRoot: ShadowRoot, host: Element): void {
+    const shadowChildren: SerializedNode[] = [];
+    for (const child of Array.from(shadowRoot.childNodes)) {
+      const s = serializeNode(child, this.blockSelectors, this.maskInputs, this.maskSelectors);
+      if (s !== null) shadowChildren.push(s);
+    }
+    emit({
+      type: 'shadow-root',
+      hostId: nodeRegistry.getId(host),
+      shadowRoot: { nodeType: 11, nodeId: nodeRegistry.getId(shadowRoot), childNodes: shadowChildren },
+      ts: performance.now(),
+    });
+    this.watchShadowRoot(shadowRoot);
+  }
 
   private handleMutations(records: MutationRecord[]): void {
     for (const record of records) {
