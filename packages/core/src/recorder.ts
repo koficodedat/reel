@@ -425,10 +425,14 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
       mcBuffer.writeEvent(data);
+      eventCount++;
       return true;
     }
     return false;
   }
+
+  function setLogLevel(_level: 'debug' | 'info' | 'warn' | 'error'): void {}
+  function track(_name: string, _data?: unknown): void {}
 
   function getStats(): RecorderStats {
     let workerStatus: 'alive' | 'dead' | 'unknown' = 'unknown';
@@ -468,6 +472,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return recorder;
   }
 
-  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, on, off, getStats };
+  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats };
   return recorder;
 }

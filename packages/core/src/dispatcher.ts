@@ -26,8 +26,8 @@ export function createDispatcher(
     active: true,
     record(event: RecordingEvent): void {
       if (!dispatcher.active) return;
-      onRecord?.(event);
-      writeSlot(header, slots, encode(event), capacity, slabHeader, slabData, onOverflow);
+      const ok = writeSlot(header, slots, encode(event), capacity, slabHeader, slabData, onOverflow);
+      if (ok) onRecord?.(event);
     },
   };
   globalDispatchers.add(dispatcher);
