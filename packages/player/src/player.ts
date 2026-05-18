@@ -3,7 +3,7 @@ import { Scheduler, hasTs } from './scheduler.js';
 import { DomReplayer } from './dom-replayer.js';
 import { createIframe, initDoc } from './iframe.js';
 import { CoalesceBuffer, applyCoalesceOrder } from './coalesce.js';
-import type { RecordingEvent } from '@reel/core';
+import type { RecordingEvent, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_ } from '@reel/core';
 
 // ── Worker → player message protocol ─────────────────────────────────────────
 
@@ -43,8 +43,18 @@ export interface Player {
   prefetch(fromMs: number, toMs: number): void;
   getState(): PlayerState;
   getStats(): PlayerStats;
-  on(event: string, handler: (...args: unknown[]) => void): this;
-  off(event: string, handler: (...args: unknown[]) => void): this;
+  on(event: 'network-request', handler: (e: NetworkRequestEvent) => void): this;
+  on(event: 'console',         handler: (e: ConsoleEvent) => void): this;
+  on(event: 'app-error',       handler: (e: ErrorEvent_) => void): this;
+  on(event: 'custom',          handler: (e: CustomEvent_) => void): this;
+  on(event: 'error',           handler: (err: Error) => void): this;
+  on(event: string,            handler: (...args: unknown[]) => void): this;
+  off(event: 'network-request', handler: (e: NetworkRequestEvent) => void): this;
+  off(event: 'console',         handler: (e: ConsoleEvent) => void): this;
+  off(event: 'app-error',       handler: (e: ErrorEvent_) => void): this;
+  off(event: 'custom',          handler: (e: CustomEvent_) => void): this;
+  off(event: 'error',           handler: (err: Error) => void): this;
+  off(event: string,            handler: (...args: unknown[]) => void): this;
   destroy(): void;
 }
 
@@ -117,6 +127,10 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     container,
     ResizeObserverCtor: config.ResizeObserverCtor,
     onNavigation(url, method) { emit('navigation', { url, method }); },
+    onNetworkRequest(event) { emit('network-request', event); },
+    onConsole(event)        { emit('console', event); },
+    onAppError(event)       { emit('app-error', event); },
+    onCustom(event)         { emit('custom', event); },
   });
 
   // ── Worker ────────────────────────────────────────────────────────────────────
