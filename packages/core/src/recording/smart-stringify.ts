@@ -2,6 +2,7 @@ export function smartStringify(
   value: unknown,
   maxDepth = 5,
   maxChars = Infinity,
+  seen = new WeakSet<object>(),
 ): string {
   // Primitives
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
@@ -23,19 +24,21 @@ export function smartStringify(
   if (maxDepth <= 0) return '[Object]';
 
   // JSON.stringify with circular tracking
-  const seenInReplacer = new WeakSet<object>();
+  let charCount = 0;
+  let aborted = false;
+  const suffix = '[truncated]';
   const result = JSON.stringify(value, function depthReplacer(_key: string, val: unknown) {
+    if (aborted) return undefined;
+    charCount += _key.length + 4;
+    if (charCount >= maxChars - suffix.length) { aborted = true; return '[...]'; }
     if (val === null || (typeof val !== 'object' && typeof val !== 'function')) return val;
-    if (seenInReplacer.has(val as object)) return '[Circular]';
-    seenInReplacer.add(val as object);
+    if (seen.has(val as object)) return '[Circular]';
+    seen.add(val as object);
     return val;
   }) ?? '[undefined]';
 
-  // Truncate if needed, accounting for suffix length in total
-  const suffix = '[truncated]';
-  if (result.length > maxChars) {
-    const contentLength = Math.max(0, maxChars - suffix.length);
-    return result.slice(0, contentLength) + suffix;
+  if (result.length >= maxChars) {
+    return result.slice(0, maxChars - suffix.length) + suffix;
   }
   return result;
 }
