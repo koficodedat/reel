@@ -235,6 +235,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         });
         heartbeatMonitor.start();
       } else {
+        // MC path: no SharedArrayBuffer features — ShadowBuffer, UnloadHandler, and crash detection are SAB-only.
         // Main thread owns MCBuffer and keeps both buffers.
         // onFlush transfers the filled buffer to the worker; worker returns it via mc-flush-ack.
         mcBuffer = createMCBuffer({
@@ -505,6 +506,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       const lastHB = Atomics.load(header, HEARTBEAT_TS);
       workerLastHeartbeatTs = lastHB;
       workerStatus = (performance.now() - lastHB) < cfg.worker.heartbeatTimeoutMs ? 'alive' : 'dead';
+    } else if (state === 'recording' && transport === 'message-channel' && spawnResult !== null) {
+      workerStatus = 'alive';
     }
     return {
       state,

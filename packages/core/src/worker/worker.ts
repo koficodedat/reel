@@ -50,6 +50,12 @@ export function createFlushHandler(
 }
 
 type MCFlushMessage = { type: 'mc-flush'; buf: ArrayBuffer; byteLength: number; sendIdx: number };
+type MCFlushAckMessage = { type: 'mc-flush-ack'; sendIdx: number; buf: ArrayBuffer };
+
+// MC transport message protocol (main → worker unless noted):
+//   mc-init  { sessionId, startedAt, url }             → worker replies mc-ready
+//   mc-flush { buf, byteLength, sendIdx }               → worker appends raw bytes, replies mc-flush-ack { sendIdx, buf } (transfer)
+//   stop     {}                                          → worker closes store, replies worker-stopped
 
 // Exported for testability — creates a message handler for the MC transport path.
 export function createMCHandler(
@@ -57,7 +63,7 @@ export function createMCHandler(
   post: (msg: object, transfer?: ArrayBuffer[]) => void,
 ): (msg: MessageEvent) => Promise<void> {
   return async (msg: MessageEvent): Promise<void> => {
-    const data = msg.data as MCInitMessage | MCFlushMessage | { type: string };
+    const data = msg.data as MCInitMessage | MCFlushMessage | MCFlushAckMessage | { type: string };
     if (!data) return;
 
     if (data.type === 'mc-init') {
