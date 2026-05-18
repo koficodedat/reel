@@ -47,6 +47,7 @@ export class DOMObserver {
   }
 
   private patchAttachShadow(): void {
+    if (this.origAttachShadow) return;
     const self = this;
     this.origAttachShadow = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function(init) {
