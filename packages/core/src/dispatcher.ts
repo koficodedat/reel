@@ -49,6 +49,7 @@ export function createMCDispatcher(
     active: true,
     record(event: RecordingEvent): void {
       if (!dispatcher.active) return;
+      // writeEvent silently drops on overflow; onRecord fires regardless (MCBuffer has no success return)
       buffer.writeEvent(encode(event).subarray(PAYLOAD_OFFSET));
       onRecord?.(event);
     },

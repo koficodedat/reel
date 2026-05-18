@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createDispatcher, removeDispatcher, globalDispatchers } from '../../src/dispatcher.js';
+import { createDispatcher, createMCDispatcher, removeDispatcher, globalDispatchers } from '../../src/dispatcher.js';
 import { createSABViews, readSlotHeader } from '../../src/transport/sab.js';
 import { createSlabViews } from '../../src/transport/slab.js';
-import { decode } from '../../src/transport/codec.js';
+import { decode, EVENT_TYPE } from '../../src/transport/codec.js';
 import {
   TAIL,
   HEADER_BYTE_SIZE, SLOT_SIZE,
@@ -10,6 +10,7 @@ import {
   PAYLOAD_OFFSET, FLAG_IS_SLAB_PTR,
 } from '../../src/transport/sab-constants.js';
 import type { PointerEvent_, FullSnapshotEvent } from '../../src/recording/events.js';
+import type { MCBuffer } from '../../src/transport/mc.js';
 
 const CAPACITY = 8;
 
@@ -138,10 +139,6 @@ describe('createDispatcher: oversized event uses slab', () => {
   });
 });
 
-import { createMCDispatcher } from '../../src/dispatcher.js';
-import { EVENT_TYPE } from '../../src/transport/codec.js';
-import type { MCBuffer } from '../../src/transport/mc.js';
-
 function makeMockBuffer(): { writeEvent: ReturnType<typeof vi.fn>; flushTick: ReturnType<typeof vi.fn>; returnBuffer: ReturnType<typeof vi.fn> } & MCBuffer {
   return { writeEvent: vi.fn(), flushTick: vi.fn(), returnBuffer: vi.fn() };
 }
@@ -193,9 +190,8 @@ describe('createMCDispatcher: record() writes payload-only bytes to MCBuffer', (
     expect(buf.writeEvent).not.toHaveBeenCalled();
   });
 
-  it('adds dispatcher to globalDispatchers; removeDispatcher removes it', async () => {
+  it('adds dispatcher to globalDispatchers; removeDispatcher removes it', () => {
     const buf = makeMockBuffer();
-    const { globalDispatchers } = await import('../../src/dispatcher.js');
     const sizeBefore = globalDispatchers.size;
     const d = createMCDispatcher(buf);
     expect(globalDispatchers.size).toBe(sizeBefore + 1);
