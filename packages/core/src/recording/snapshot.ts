@@ -1,7 +1,7 @@
 import { nodeRegistry, sanitizeNode, serializeFormState, serializeAttributes } from './node-registry.js';
 import type { FullSnapshotEvent, SerializedNode } from './events.js';
 
-function serializeNode(node: Node, blockSelectors: string[], maskInputs: boolean, maskSelectors: string[]): SerializedNode | null {
+export function serializeNode(node: Node, blockSelectors: string[], maskInputs: boolean, maskSelectors: string[]): SerializedNode | null {
   if (node.nodeType === Node.ELEMENT_NODE) {
     const el = node as Element;
     const sanitized = sanitizeNode(el, blockSelectors);
@@ -39,6 +39,25 @@ function serializeNode(node: Node, blockSelectors: string[], maskInputs: boolean
 
     const formState = serializeFormState(el, maskInputs, maskSelectors);
     if (formState !== null) result.formState = formState;
+
+    if (el.shadowRoot) {
+      const shadowChildren: SerializedNode[] = [];
+      for (const child of Array.from(el.shadowRoot.childNodes)) {
+        const s = serializeNode(child, blockSelectors, maskInputs, maskSelectors);
+        if (s !== null) shadowChildren.push(s);
+      }
+      result.shadowRoot = {
+        nodeType: 11,
+        nodeId: nodeRegistry.getId(el.shadowRoot),
+        childNodes: shadowChildren,
+      };
+      if (el.shadowRoot.adoptedStyleSheets?.length) {
+        result.shadowRoot.adoptedSheets =
+          Array.from(el.shadowRoot.adoptedStyleSheets).map(s => {
+            try { return Array.from(s.cssRules).map(r => r.cssText).join('\n'); } catch { return ''; }
+          });
+      }
+    }
 
     return result;
   }

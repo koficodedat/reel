@@ -1,6 +1,6 @@
 // packages/core/test/recording/snapshot.test.ts
 import { describe, it, expect, afterEach } from 'vitest';
-import { takeSnapshot } from '../../src/recording/snapshot.js';
+import { takeSnapshot, serializeNode } from '../../src/recording/snapshot.js';
 import { nodeRegistry } from '../../src/recording/node-registry.js';
 import type { FullSnapshotEvent } from '../../src/recording/events.js';
 
@@ -364,5 +364,46 @@ describe('takeSnapshot — form state masking', () => {
     const event = takeSnapshot(root, [], true, []);
 
     expect(event.node.childNodes![0]!.formState?.liveValue).toBe('***');
+  });
+});
+
+describe('serializeNode export', () => {
+  it('is exported from snapshot.ts', () => {
+    expect(typeof serializeNode).toBe('function');
+  });
+});
+
+describe('takeSnapshot — open shadow roots', () => {
+  it('serializes open shadow root as nodeType 11 container on host element', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const sr = host.attachShadow({ mode: 'open' });
+    sr.appendChild(document.createElement('span'));
+
+    const snap = takeSnapshot(host, []);
+    expect(snap.node.shadowRoot).toBeDefined();
+    expect(snap.node.shadowRoot!.nodeType).toBe(11);
+    expect(snap.node.shadowRoot!.childNodes).toHaveLength(1);
+    expect(snap.node.shadowRoot!.childNodes![0]!.tagName).toBe('span');
+
+    document.body.removeChild(host);
+  });
+
+  it('assigns a nodeId to the shadow root container from the registry', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    host.attachShadow({ mode: 'open' });
+
+    const snap = takeSnapshot(host, []);
+    expect(typeof snap.node.shadowRoot!.nodeId).toBe('number');
+    expect(snap.node.shadowRoot!.nodeId).toBeGreaterThan(0);
+
+    document.body.removeChild(host);
+  });
+
+  it('omits shadowRoot field when element has no shadow root', () => {
+    const host = document.createElement('div');
+    const snap = takeSnapshot(host, []);
+    expect(snap.node.shadowRoot).toBeUndefined();
   });
 });
