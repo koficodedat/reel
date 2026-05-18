@@ -26,7 +26,7 @@ function frameView(encoded: Uint8Array): DataView {
   return new DataView(encoded.buffer, encoded.byteOffset, PAYLOAD_OFFSET);
 }
 
-// ── Round-trip: all 20 event types ──────────────────────────────────────────
+// ── Round-trip: all 21 event types ──────────────────────────────────────────
 
 describe('round-trip: full-snapshot', () => {
   it('encodes and decodes correctly', () => {
@@ -426,7 +426,7 @@ describe('decode: unknown eventType', () => {
 });
 
 describe('EVENT_TYPE constants', () => {
-  it('exports stable numeric IDs for all 20 event types', () => {
+  it('exports stable numeric IDs for all 21 event types', () => {
     expect(EVENT_TYPE.FULL_SNAPSHOT).toBe(0x01);
     expect(EVENT_TYPE.CSS_INLINE).toBe(0x02);
     expect(EVENT_TYPE.NODE_ADDED).toBe(0x10);
