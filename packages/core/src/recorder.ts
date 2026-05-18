@@ -432,7 +432,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
       mcBuffer.writeEvent(data);
-      eventCount++;
       return true;
     }
     return false;
