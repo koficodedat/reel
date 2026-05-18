@@ -185,13 +185,14 @@ describe('Recording coordinator — css-inline', () => {
     link.setAttribute('href', 'https://example.com/styles.css');
     document.head.appendChild(link);
 
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network error')));
+    const fetchMock = vi.fn().mockRejectedValue(new Error('network error'));
+    vi.stubGlobal('fetch', fetchMock);
 
     installRecording(defaultConfig); // 0 → 1
 
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(events.filter(e => e.type === 'css-inline')).toHaveLength(0);
 
     document.head.removeChild(link);

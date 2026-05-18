@@ -21,11 +21,23 @@ function makeReadyWorker() {
     terminate: vi.fn(),
     onerror: null as ((e: ErrorEvent) => void) | null,
     onmessage: null as ((e: MessageEvent) => void) | null,
-    postMessage: vi.fn(),
+    postMessage: vi.fn() as (...args: unknown[]) => void,
     dispatchReady() {
       this.onmessage?.({ data: { type: 'ready' } } as MessageEvent);
     },
   };
+  // Override postMessage to auto-reply to MC protocol messages
+  const origPostMessage = w.postMessage;
+  w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
+    origPostMessage(msg, ...rest);
+    const m = msg as { type?: string };
+    if (m?.type === 'mc-init') {
+      Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+    }
+    if (m?.type === 'stop') {
+      Promise.resolve().then(() => w.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent));
+    }
+  });
   return w;
 }
 
