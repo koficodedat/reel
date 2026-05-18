@@ -14,7 +14,7 @@ export const EVENT_TYPE = {
   CONSOLE         : 0x41,
   ERROR_          : 0x42,
   CUSTOM          : 0x43,
-  SHADOW_ROOT     : 0x50,
+  SHADOW_ROOT     : 0x44,
 } as const;
 
 const ENC = new TextEncoder();
