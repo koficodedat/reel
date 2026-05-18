@@ -12,7 +12,7 @@ import type {
   SerializedNode,
 } from '../../src/recording/events.js';
 import type {
-  NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_,
+  NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_, ShadowRootEvent,
 } from '../../src/recording/events.js';
 
 // Helper: encode → extract payload → decode
@@ -522,5 +522,88 @@ describe('round-trip: custom', () => {
     expect(decoded.name).toBe('test-circular');
     expect((decoded.data as Record<string, unknown>)['name']).toBe('cycle');
     expect((decoded.data as Record<string, unknown>)['self']).toBe('[Circular]');
+  });
+});
+
+// ── Shadow DOM codec tests ──────────────────────────────────────────────────
+
+describe('EVENT_TYPE.SHADOW_ROOT', () => {
+  it('has opcode 0x44', () => {
+    expect(EVENT_TYPE.SHADOW_ROOT).toBe(0x44);
+  });
+});
+
+describe('round-trip: shadow-root event', () => {
+  it('encodes and decodes correctly', () => {
+    const event: ShadowRootEvent = {
+      type: 'shadow-root',
+      hostId: 42,
+      shadowRoot: {
+        nodeType: 11,
+        nodeId: 99,
+        tagName: '',
+        childNodes: [
+          { nodeType: 1, nodeId: 100, tagName: 'div' },
+        ],
+      },
+      ts: 500.25,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('round-trips ts field precisely', () => {
+    const event: ShadowRootEvent = {
+      type: 'shadow-root', hostId: 1,
+      shadowRoot: { nodeType: 11, nodeId: 2, tagName: '' },
+      ts: 12345.678,
+    };
+    const result = roundtrip(event) as ShadowRootEvent;
+    expect(result.ts).toBeCloseTo(12345.678, 6);
+  });
+});
+
+describe('round-trip: SerializedNode with shadowRoot', () => {
+  it('full-snapshot node with nested shadowRoot round-trips', () => {
+    const event: FullSnapshotEvent = {
+      type: 'full-snapshot',
+      scrollX: 0, scrollY: 0, viewportWidth: 800, viewportHeight: 600,
+      adoptedSheets: [],
+      node: {
+        nodeType: 1, nodeId: 1, tagName: 'div',
+        shadowRoot: {
+          nodeType: 11, nodeId: 2, tagName: '',
+          childNodes: [{ nodeType: 1, nodeId: 3, tagName: 'span' }],
+        },
+      },
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('full-snapshot node with shadowRoot.adoptedSheets round-trips', () => {
+    const event: FullSnapshotEvent = {
+      type: 'full-snapshot',
+      scrollX: 0, scrollY: 0, viewportWidth: 800, viewportHeight: 600,
+      adoptedSheets: [],
+      node: {
+        nodeType: 1, nodeId: 1, tagName: 'div',
+        shadowRoot: {
+          nodeType: 11, nodeId: 2, tagName: '',
+          adoptedSheets: ['body { margin: 0 }', '.a { color: red }'],
+        },
+      },
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('node without shadowRoot is unchanged', () => {
+    const event: FullSnapshotEvent = {
+      type: 'full-snapshot',
+      scrollX: 0, scrollY: 0, viewportWidth: 800, viewportHeight: 600,
+      adoptedSheets: [],
+      node: { nodeType: 1, nodeId: 1, tagName: 'div' },
+    };
+    const result = roundtrip(event) as FullSnapshotEvent;
+    expect(result.node.shadowRoot).toBeUndefined();
+    expect(result.node.adoptedSheets).toBeUndefined();
   });
 });

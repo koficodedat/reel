@@ -136,18 +136,21 @@ function encodeNode(w: Writer, node: SerializedNode): void {
   const hasAttributes = !blocked && node.attributes != null && Object.keys(node.attributes).length > 0;
   const hasChildren = !blocked && node.childNodes != null && node.childNodes.length > 0;
   const hasFormState = !blocked && node.formState != null;
+  const hasShadowRoot = !blocked && node.shadowRoot != null;
+  const hasAdoptedSheets = !blocked && node.adoptedSheets != null && node.adoptedSheets.length > 0;
 
   let nodeFlags = 0;
-  if (blocked)       nodeFlags |= 0x01;
-  if (hasFormState)  nodeFlags |= 0x02;
-  if (hasAttributes) nodeFlags |= 0x04;
-  if (hasChildren)   nodeFlags |= 0x08;
+  if (blocked)           nodeFlags |= 0x01;
+  if (hasFormState)      nodeFlags |= 0x02;
+  if (hasAttributes)     nodeFlags |= 0x04;
+  if (hasChildren)       nodeFlags |= 0x08;
+  if (hasShadowRoot)     nodeFlags |= 0x10;
+  if (hasAdoptedSheets)  nodeFlags |= 0x20;
 
   w.u8(nodeFlags);
   w.utf8(node.tagName ?? '', 1);
   if (blocked) return; // nodeFlags = 0x01 only; no further sections
 
-  // Task 3: encode node-level shadowRoot/adoptedSheets via flag bits 0x10/0x20 (not yet written).
   if (hasAttributes) {
     const entries = Object.entries(node.attributes!);
     w.u8(entries.length);
@@ -174,6 +177,14 @@ function encodeNode(w: Writer, node: SerializedNode): void {
     if (fs.liveChecked !== undefined)       w.u8(fs.liveChecked ? 1 : 0);
     if (fs.liveSelectedIndex !== undefined) w.i32(fs.liveSelectedIndex);
   }
+
+  if (hasShadowRoot) encodeNode(w, node.shadowRoot!);
+
+  if (hasAdoptedSheets) {
+    const sheets = node.adoptedSheets!;
+    w.u16(sheets.length);
+    for (const cssText of sheets) w.utf8(cssText, 4);
+  }
 }
 
 function decodeNode(r: Reader): SerializedNode {
@@ -192,10 +203,12 @@ function decodeNode(r: Reader): SerializedNode {
 
   // Element node
   const nodeFlags = r.u8();
-  const blocked     = (nodeFlags & 0x01) !== 0;
-  const hasFormState  = (nodeFlags & 0x02) !== 0;
-  const hasAttributes = (nodeFlags & 0x04) !== 0;
-  const hasChildren   = (nodeFlags & 0x08) !== 0;
+  const blocked        = (nodeFlags & 0x01) !== 0;
+  const hasFormState   = (nodeFlags & 0x02) !== 0;
+  const hasAttributes  = (nodeFlags & 0x04) !== 0;
+  const hasChildren    = (nodeFlags & 0x08) !== 0;
+  const hasShadowRoot    = (nodeFlags & 0x10) !== 0;
+  const hasAdoptedSheets = (nodeFlags & 0x20) !== 0;
 
   const tagNameLen = r.u8();
   const tagName = r.utf8(tagNameLen);
@@ -229,6 +242,20 @@ function decodeNode(r: Reader): SerializedNode {
     if (formFlags & 0x02) { fs.liveChecked = r.u8() === 1; }
     if (formFlags & 0x04) { fs.liveSelectedIndex = r.i32(); }
     node.formState = fs;
+  }
+
+  if (hasShadowRoot) {
+    node.shadowRoot = decodeNode(r);
+  }
+
+  if (hasAdoptedSheets) {
+    const count = r.u16();
+    const sheets: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const len = r.u32();
+      sheets.push(r.utf8(len));
+    }
+    node.adoptedSheets = sheets;
   }
 
   return node;
