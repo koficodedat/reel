@@ -452,8 +452,11 @@ describe('buffering transitions', () => {
 
 describe('player — observability event forwarding', () => {
   let player: Player;
+  let rafQueue: Array<() => void>;
 
   beforeEach(() => {
+    rafQueue = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { rafQueue.push(cb); return 0; });
     vi.stubGlobal('Worker', vi.fn().mockImplementation(() => {
       mockWorker = new MockWorker();
       return mockWorker;
@@ -462,21 +465,42 @@ describe('player — observability event forwarding', () => {
     bootPlayer(player);
   });
 
-  afterEach(() => { player?.destroy(); });
-
-  it('player.on("network-request") receives NetworkRequestEvent when DomReplayer fires callback', () => {
-    // Just verify TypeScript accepts typed handler — the wiring is tested via type checking
-    // at runtime the handler is registered and would fire when DomReplayer calls emit('network-request', event)
-    const received: NetworkRequestEvent[] = [];
-    player.on('network-request', (e) => received.push(e));
-    // Simulate the internal emit by playing then dispatching; the key assertion here is TS type check
-    // (no runtime assertion needed — wiring correctness is a compile-time guarantee via typed overloads)
+  afterEach(() => {
+    player?.destroy();
+    vi.unstubAllGlobals();
   });
 
-  it('player.on("app-error") receives ErrorEvent_ (not Error)', () => {
+  it('player.on("network-request") fires when DomReplayer applies a network-request event', () => {
+    const received: NetworkRequestEvent[] = [];
+    player.on('network-request', (e) => received.push(e));
+
+    const netEv: NetworkRequestEvent = {
+      type: 'network-request', method: 'POST',
+      url: 'https://api.test.com/v1', status: 201,
+      ts: 0, durationMs: 55,
+    };
+    mockWorker.simulateMessage({ type: 'events', events: [netEv], chunkIndex: 1, coveredUntilMs: 100 });
+    player.play();
+    rafQueue.shift()?.(); // fires clock tick → scheduler.tick(0) → event applied
+
+    expect(received).toHaveLength(1);
+    expect(received[0]!.url).toBe('https://api.test.com/v1');
+  });
+
+  it('player.on("app-error") fires when DomReplayer applies an error event', () => {
     const received: ErrorEvent_[] = [];
     player.on('app-error', (e) => received.push(e));
-    // Type-safe registration is the assertion — the overload ensures `e` is ErrorEvent_
+
+    const errEv: ErrorEvent_ = {
+      type: 'error', kind: 'unhandledrejection', message: 'Unhandled promise',
+      ts: 0,
+    };
+    mockWorker.simulateMessage({ type: 'events', events: [errEv], chunkIndex: 1, coveredUntilMs: 100 });
+    player.play();
+    rafQueue.shift()?.();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]!.message).toBe('Unhandled promise');
   });
 
   it('player.on("error") receives Error for internal player failures', () => {
@@ -487,11 +511,21 @@ describe('player — observability event forwarding', () => {
     expect(errors[0]!.message).toBe('worker crashed');
   });
 
-  it('player.on("console") and player.on("custom") are type-safe', () => {
+  it('player.on("console") and player.on("custom") fire when DomReplayer applies those events', () => {
     const logs: ConsoleEvent[] = [];
     const customs: CustomEvent_[] = [];
     player.on('console', (e) => logs.push(e));
     player.on('custom', (e) => customs.push(e));
-    // Type check is the assertion
+
+    const consoleEv: ConsoleEvent = { type: 'console', level: 'warn', args: ['test warning'], ts: 0 };
+    const customEv: CustomEvent_ = { type: 'custom', name: 'purchase', data: { items: 2 }, ts: 0 };
+    mockWorker.simulateMessage({ type: 'events', events: [consoleEv, customEv], chunkIndex: 1, coveredUntilMs: 100 });
+    player.play();
+    rafQueue.shift()?.();
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]!.level).toBe('warn');
+    expect(customs).toHaveLength(1);
+    expect(customs[0]!.name).toBe('purchase');
   });
 });
