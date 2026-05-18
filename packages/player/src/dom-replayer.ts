@@ -140,7 +140,6 @@ export class DomReplayer {
         if (!host) { this.#warn(event.hostId); return; }
         const sr = host.attachShadow({ mode: 'open' });
         this.#nodeMap.set(event.shadowRoot.nodeId, sr);
-        const doc = this.#iframe.contentDocument!;
         for (const child of event.shadowRoot.childNodes ?? []) {
           sr.appendChild(this.#buildNode(child, doc, []));
         }
