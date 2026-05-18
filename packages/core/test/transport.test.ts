@@ -142,7 +142,7 @@ describe('MC double-buffer', () => {
     mc.writeEvent(new Uint8Array([10, 20]));
     mc.flushTick();
     expect(flushed.length).toBe(1);
-    expect(flushed[0]!.byteLength).toBe(2);
+    expect(flushed[0]!.byteLength).toBe(6); // 4-byte length prefix + 2-byte payload
     expect(flushed[0]!.sendIdx).toBe(0);
   });
 
@@ -179,33 +179,37 @@ describe('MC double-buffer', () => {
     });
     mc.writeEvent(new Uint8Array(42));
     mc.flushTick();
-    expect(captured[0]).toBe(42);
+    expect(captured[0]).toBe(46); // 4-byte length prefix + 42-byte payload
   });
 
   it('returnBuffer re-marks buffer as available for next flush', () => {
     let overflowCalled = false;
     const mc = createMCBuffer({
-      batchSizeBytes: 10,
+      batchSizeBytes: 64,
       onFlush: (buf, byteLength, sendIdx) => {
         mc.returnBuffer(sendIdx, buf);
       },
       onOverflow: () => { overflowCalled = true; },
     });
-    mc.writeEvent(new Uint8Array(8)); // triggers threshold flush; buf 0 in-flight then returned
-    mc.writeEvent(new Uint8Array(8)); // triggers threshold flush; buf 1 used
+    // 4+45=49 bytes > 75% of 64 (48) → triggers threshold flush; buf 0 in-flight then returned
+    mc.writeEvent(new Uint8Array(45));
+    // buf 0 returned; 4+45=49 bytes > 75% of 64 (48) → triggers threshold flush using buf 1
+    mc.writeEvent(new Uint8Array(45));
     expect(overflowCalled).toBe(false);
   });
 
   it('calls onOverflow when both buffers are in-flight', () => {
     let overflowCalled = false;
     const mc = createMCBuffer({
-      batchSizeBytes: 10,
+      batchSizeBytes: 64,
       onFlush: () => { /* do not return buffer — simulate in-flight */ },
       onOverflow: () => { overflowCalled = true; },
     });
-    mc.writeEvent(new Uint8Array(8)); // flush buf 0 (stays in-flight)
-    mc.writeEvent(new Uint8Array(8)); // flush buf 1 (stays in-flight)
-    mc.flushTick();                    // nothing to switch to — overflow
+    // 4+45=49 > 75% of 64 (48) → threshold flush; buf 0 stays in-flight
+    mc.writeEvent(new Uint8Array(45));
+    // 4+45=49 > 75% of 64 (48) → threshold flush; buf 1 stays in-flight
+    mc.writeEvent(new Uint8Array(45));
+    mc.flushTick(); // both buffers in-flight — overflow
     expect(overflowCalled).toBe(true);
   });
 });

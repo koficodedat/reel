@@ -22,11 +22,10 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   const bufferAvailable = [true, true];
   let activeIdx = 0;
   let view = new Uint8Array(buffers[0]!);
+  let dataView = new DataView(buffers[0]!);
   let writeOffset = 0;
 
   function flushTick(): void {
-    // Check availability BEFORE empty-buffer early return: if the active buffer is
-    // in-flight and there is pending data (or this is an rAF tick), signal overflow.
     if (!bufferAvailable[activeIdx]) {
       onOverflow('mc-buffers-in-flight');
       return;
@@ -34,10 +33,11 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
     if (writeOffset === 0) return;
     const sendIdx = activeIdx;
     const sendBuf = buffers[sendIdx]!;
-    const bytesToSend = writeOffset; // captured BEFORE reset — guards against V3 bug
+    const bytesToSend = writeOffset;
 
     activeIdx ^= 1;
     view = new Uint8Array(buffers[activeIdx]!);
+    dataView = new DataView(buffers[activeIdx]!);
     writeOffset = 0;
     bufferAvailable[sendIdx] = false;
 
@@ -45,13 +45,14 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   }
 
   function writeEvent(data: Uint8Array): void {
-    if (writeOffset + data.byteLength > batchSizeBytes) {
+    const total = 4 + data.byteLength;
+    if (writeOffset + total > batchSizeBytes) {
       onOverflow('mc-event-exceeds-buffer');
       return;
     }
-    view.set(data, writeOffset);
-    writeOffset += data.byteLength;
-    // Post-write threshold check: flush if we've crossed 75% of capacity
+    dataView.setUint32(writeOffset, data.byteLength, true);
+    view.set(data, writeOffset + 4);
+    writeOffset += total;
     if (writeOffset > batchSizeBytes * 0.75) flushTick();
   }
 
