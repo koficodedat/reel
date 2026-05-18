@@ -164,7 +164,7 @@ describe('MC double-buffer', () => {
       onFlush: () => flushed.push(true),
       onOverflow: () => {},
     });
-    // 75% of 100 = 75; writing 80 bytes triggers flush before writing
+    // 4+80=84 bytes > 75% of 100 → triggers post-write threshold flush
     mc.writeEvent(new Uint8Array(80));
     expect(flushed.length).toBe(1);
   });

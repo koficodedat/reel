@@ -47,6 +47,18 @@ describe('createMCBuffer — writeEvent length-prefix framing', () => {
     expect(onOverflow).toHaveBeenCalledWith('mc-event-exceeds-buffer');
   });
 
+  it('overflows on second event when remaining space is insufficient', () => {
+    const onOverflow = vi.fn();
+    // batchSizeBytes=20; first event: 4+7=11 bytes fits; second event: 4+6=10 bytes → 11+10=21 > 20
+    const buf = createMCBuffer({ batchSizeBytes: 20, onFlush: vi.fn(), onOverflow });
+
+    buf.writeEvent(new Uint8Array(7)); // 11 bytes used
+    expect(onOverflow).not.toHaveBeenCalled();
+
+    buf.writeEvent(new Uint8Array(6)); // 11+10=21 > 20 → overflow
+    expect(onOverflow).toHaveBeenCalledWith('mc-event-exceeds-buffer');
+  });
+
   it('auto-flushes when writeOffset crosses 75% threshold after write', () => {
     const onFlush = vi.fn();
     // batchSizeBytes=16; 75% = 12. One event of 4+4=8 bytes => 50% => no flush.
