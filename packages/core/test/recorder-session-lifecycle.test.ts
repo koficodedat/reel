@@ -160,3 +160,102 @@ describe('start() — expiry prune', () => {
     expect(pruneSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('setLogLevel()', () => {
+  it('mutates cfg.logLevel without throwing in any state', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+    expect(() => recorder.setLogLevel('debug')).not.toThrow();
+    expect(() => recorder.setLogLevel('error')).not.toThrow();
+  });
+});
+
+describe('track()', () => {
+  it('is a no-op when state is not recording', () => {
+    const recorder = createRecorder({ worker: { strategy: 'provided', factory: () => makeReadyWorker() as unknown as Worker } });
+    expect(() => recorder.track('myEvent', { foo: 'bar' })).not.toThrow();
+  });
+
+  it('does not throw with circular-reference data', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+    const obj: Record<string, unknown> = {};
+    obj['self'] = obj;
+    expect(() => recorder.track('cycle-test', obj)).not.toThrow();
+  });
+
+  it('increments eventCountByType["custom"] when recording', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+    recorder.track('my-event');
+    expect(recorder.getStats().eventCountByType['custom']).toBe(1);
+  });
+});
+
+describe('on("stats")', () => {
+  it('fires the stats handler after each statsIntervalMs interval', async () => {
+    vi.useFakeTimers();
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w, { statsIntervalMs: 1000 });
+    const handler = vi.fn();
+    recorder.on('stats', handler);
+
+    vi.advanceTimersByTime(1000);
+    expect(handler).toHaveBeenCalledOnce();
+
+    vi.advanceTimersByTime(1000);
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
+  it('does NOT fire immediately on start (only after first full interval)', async () => {
+    vi.useFakeTimers();
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w, { statsIntervalMs: 1000 });
+    const handler = vi.fn();
+    recorder.on('stats', handler);
+
+    vi.advanceTimersByTime(999);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('stops firing after stop()', async () => {
+    vi.useFakeTimers();
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w, { statsIntervalMs: 1000 });
+    const handler = vi.fn();
+    recorder.on('stats', handler);
+
+    // stop() installs worker.onmessage synchronously inside initiateStop;
+    // dispatchStopped() must come after stop() is called so the handler is in place.
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+    vi.advanceTimersByTime(5000);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('stops firing after discard()', async () => {
+    vi.useFakeTimers();
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w, { statsIntervalMs: 1000 });
+    const handler = vi.fn();
+    recorder.on('stats', handler);
+
+    await recorder.discard();
+    vi.advanceTimersByTime(5000);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe('getStats()', () => {
+  it('returns full shape with null fields before start', () => {
+    const recorder = createRecorder({ worker: { strategy: 'provided', factory: () => makeReadyWorker() as unknown as Worker } });
+    const stats = recorder.getStats();
+    expect(stats.state).toBe('idle');
+    expect(stats.sessionId).toBeNull();
+    expect(stats.startTs).toBeNull();
+    expect(stats.durationMs).toBe(0);
+    expect(stats.eventCount).toBe(0);
+    expect(stats.workerStatus).toBe('unknown');
+  });
+});

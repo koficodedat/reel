@@ -21,7 +21,7 @@ import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
 import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions } from './storage/idb.js';
-import type { RecordingEvent } from './recording/events.js';
+import type { RecordingEvent, CustomEvent_ } from './recording/events.js';
 
 export type { RecorderState };
 
@@ -79,6 +79,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let shadowBuffer: ShadowBuffer | null = null;
   let unloadHandler: UnloadHandler | null = null;
   let isRespawning = false;
+  let statsTimer: ReturnType<typeof setInterval> | null = null;
   let respawnCount = 0;
   let eventCount = 0;
   let eventCountByType: Record<string, number> = {};
@@ -310,6 +311,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
       installRecording(cfg); // EventCapturer registers visibilitychange here
 
+      if (cfg.statsIntervalMs > 0) {
+        statsTimer = setInterval(() => emit('stats', recorder.getStats()), cfg.statsIntervalMs);
+      }
+
       if (transport === 'sab' && typeof document !== 'undefined') {
         unloadHandler = new UnloadHandler();
         unloadHandler.install(sessionId!, startedAt!, recordingUrl!, cfg, shadowBuffer!, spawnResult!.worker);
@@ -330,6 +335,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (state === 'stopping') return stopPromise!;
     assertTransition(state, 'stopping');
 
+    if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // synchronous; removes pagehide/visibilitychange listeners
     shadowBuffer?.dispose();      // synchronous; removes from globalDispatchers
@@ -381,6 +387,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       throw new RecorderError('invalid-transition', { from: state, to: 'discarding' });
     }
 
+    if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // prevents discarded events reaching localStorage on pagehide
     shadowBuffer?.dispose();
@@ -431,8 +438,16 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return false;
   }
 
-  function setLogLevel(_level: 'debug' | 'info' | 'warn' | 'error'): void {}
-  function track(_name: string, _data?: unknown): void {}
+  function setLogLevel(level: 'debug' | 'info' | 'warn' | 'error'): void {
+    cfg.logLevel = level;
+  }
+  function track(name: string, data?: unknown): void {
+    if (state !== 'recording') return;
+    const event: CustomEvent_ = { type: 'custom', name, data, ts: performance.now() };
+    eventCountByType['custom'] = (eventCountByType['custom'] ?? 0) + 1;
+    eventCount++;
+    writeEvent(encode(event));
+  }
 
   function getStats(): RecorderStats {
     let workerStatus: 'alive' | 'dead' | 'unknown' = 'unknown';

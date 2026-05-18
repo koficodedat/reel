@@ -49,7 +49,20 @@ describe('NoOpRecorder', () => {
     expect(r.addMetadata('key', 'value')).toBe(r);
   });
 
-  it('getStats() returns idle state with 0 events', () => {
-    expect(new NoOpRecorder().getStats()).toEqual({ state: 'idle', totalEvents: 0 });
+  it('getStats() returns idle state with full shape', () => {
+    expect(new NoOpRecorder().getStats()).toEqual({
+      state: 'idle',
+      sessionId: null,
+      startTs: null,
+      startAt: null,
+      durationMs: 0,
+      eventCount: 0,
+      eventCountByType: {},
+      workerStatus: 'unknown',
+      workerLastHeartbeatTs: null,
+      storageQuotaUsed: null,
+      storageQuotaTotal: null,
+      storageQuotaCheckedAt: null,
+    });
   });
 });
