@@ -20,11 +20,13 @@ export function createDispatcher(
   slabHeader: Int32Array,
   slabData: Uint8Array,
   onOverflow: SessionRecorderConfig['eventQueue']['onOverflow'],
+  onRecord?: (event: RecordingEvent) => void,
 ): Dispatcher {
   const dispatcher: Dispatcher = {
     active: true,
     record(event: RecordingEvent): void {
       if (!dispatcher.active) return;
+      onRecord?.(event);
       writeSlot(header, slots, encode(event), capacity, slabHeader, slabData, onOverflow);
     },
   };

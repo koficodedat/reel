@@ -9,7 +9,7 @@ import { createDispatcher, removeDispatcher, type Dispatcher } from './dispatche
 import {
   HEADER_BYTE_SIZE, SLOT_SIZE,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
-  PAYLOAD_OFFSET,
+  PAYLOAD_OFFSET, HEARTBEAT_TS,
 } from './transport/sab-constants.js';
 import { RecorderError } from './errors.js';
 import { assertTransition, type RecorderState } from './state-machine.js';
@@ -27,7 +27,17 @@ export type { RecorderState };
 
 export interface RecorderStats {
   state: RecorderState;
-  totalEvents: number;
+  sessionId: string | null;
+  startTs: number | null;
+  startAt: number | null;
+  durationMs: number;
+  eventCount: number;
+  eventCountByType: Record<string, number>;
+  workerStatus: 'alive' | 'dead' | 'unknown';
+  workerLastHeartbeatTs: number | null;
+  storageQuotaUsed: null;
+  storageQuotaTotal: null;
+  storageQuotaCheckedAt: null;
 }
 
 export interface Recorder {
@@ -37,7 +47,11 @@ export interface Recorder {
   getState(): RecorderState;
   writeEvent(data: Uint8Array): boolean;
   addMetadata(key: string, value: unknown): this;
+  setLogLevel(level: 'debug' | 'info' | 'warn' | 'error'): void;
+  track(name: string, data?: unknown): void;
+  on(event: 'stats', handler: (stats: RecorderStats) => void): this;
   on(event: string, handler: (...args: unknown[]) => void): this;
+  off(event: 'stats', handler: (stats: RecorderStats) => void): this;
   off(event: string, handler: (...args: unknown[]) => void): this;
   getStats(): RecorderStats;
 }
@@ -66,7 +80,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let unloadHandler: UnloadHandler | null = null;
   let isRespawning = false;
   let respawnCount = 0;
-  let totalEvents = 0;
+  let eventCount = 0;
+  let eventCountByType: Record<string, number> = {};
+  let perfStartTs: number | null = null;
   let sessionId: string | null = null;
   let startedAt: number | null = null;
   let recordingUrl: string | null = null;
@@ -197,10 +213,15 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           header, slots, cfg.eventQueue.capacity,
           slabHeader, slabData,
           cfg.eventQueue.onOverflow,
+          (event) => {
+            eventCountByType[event.type] = (eventCountByType[event.type] ?? 0) + 1;
+            eventCount++;
+          },
         );
 
         sessionId = crypto.randomUUID();
         startedAt = Date.now();
+        perfStartTs = performance.now();
         recordingUrl = (typeof location !== 'undefined' ? location.href : '');
         worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId, startedAt, url: recordingUrl });
 
@@ -400,19 +421,38 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   function writeEvent(data: Uint8Array): boolean {
     if (state !== 'recording' || !(dispatcher?.active)) return false;
     if (transport === 'sab' && header !== null && slots !== null && slabHeader !== null && slabData !== null) {
-      const ok = writeSlot(header, slots, data, cfg.eventQueue.capacity, slabHeader, slabData, cfg.eventQueue.onOverflow);
-      if (ok) totalEvents++;
-      return ok;
+      return writeSlot(header, slots, data, cfg.eventQueue.capacity, slabHeader, slabData, cfg.eventQueue.onOverflow);
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
       mcBuffer.writeEvent(data);
-      totalEvents++;
       return true;
     }
     return false;
   }
 
-  function getStats(): RecorderStats { return { state, totalEvents }; }
+  function getStats(): RecorderStats {
+    let workerStatus: 'alive' | 'dead' | 'unknown' = 'unknown';
+    let workerLastHeartbeatTs: number | null = null;
+    if (state === 'recording' && header !== null) {
+      const lastHB = Atomics.load(header, HEARTBEAT_TS);
+      workerLastHeartbeatTs = lastHB;
+      workerStatus = (performance.now() - lastHB) < cfg.worker.heartbeatTimeoutMs ? 'alive' : 'dead';
+    }
+    return {
+      state,
+      sessionId,
+      startTs: perfStartTs,
+      startAt: startedAt,
+      durationMs: perfStartTs !== null ? performance.now() - perfStartTs : 0,
+      eventCount,
+      eventCountByType,
+      workerStatus,
+      workerLastHeartbeatTs,
+      storageQuotaUsed: null,
+      storageQuotaTotal: null,
+      storageQuotaCheckedAt: null,
+    };
+  }
 
   function on(event: string, handler: (...args: unknown[]) => void): Recorder {
     if (!listeners.has(event)) listeners.set(event, []);
