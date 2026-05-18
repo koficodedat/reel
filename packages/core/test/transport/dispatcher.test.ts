@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { createDispatcher, removeDispatcher } from '../../src/dispatcher.js';
+import { describe, it, expect, vi } from 'vitest';
+import { createDispatcher, removeDispatcher, globalDispatchers } from '../../src/dispatcher.js';
 import { createSABViews, readSlotHeader } from '../../src/transport/sab.js';
 import { createSlabViews } from '../../src/transport/slab.js';
 import { decode } from '../../src/transport/codec.js';
@@ -135,5 +135,71 @@ describe('createDispatcher: oversized event uses slab', () => {
     expect(decode(slabPayload)).toEqual(snapshot);
 
     removeDispatcher(d);
+  });
+});
+
+import { createMCDispatcher } from '../../src/dispatcher.js';
+import { EVENT_TYPE } from '../../src/transport/codec.js';
+import type { MCBuffer } from '../../src/transport/mc.js';
+
+function makeMockBuffer(): { writeEvent: ReturnType<typeof vi.fn>; flushTick: ReturnType<typeof vi.fn>; returnBuffer: ReturnType<typeof vi.fn> } & MCBuffer {
+  return { writeEvent: vi.fn(), flushTick: vi.fn(), returnBuffer: vi.fn() };
+}
+
+describe('createMCDispatcher: record() writes payload-only bytes to MCBuffer', () => {
+  it('calls buffer.writeEvent with payload starting at eventTypeId (PAYLOAD_OFFSET stripped)', () => {
+    const buf = makeMockBuffer();
+    const d = createMCDispatcher(buf);
+
+    d.record(pointer);
+
+    expect(buf.writeEvent).toHaveBeenCalledOnce();
+    const written = buf.writeEvent.mock.calls[0]![0] as Uint8Array;
+    expect(written[0]).toBe(EVENT_TYPE.POINTER);
+    removeDispatcher(d);
+  });
+
+  it('calls onRecord callback with the original event', () => {
+    const buf = makeMockBuffer();
+    const onRecord = vi.fn();
+    const d = createMCDispatcher(buf, onRecord);
+
+    d.record(pointer);
+
+    expect(onRecord).toHaveBeenCalledOnce();
+    expect(onRecord).toHaveBeenCalledWith(pointer);
+    removeDispatcher(d);
+  });
+
+  it('does NOT write when active is false', () => {
+    const buf = makeMockBuffer();
+    const d = createMCDispatcher(buf);
+    d.active = false;
+
+    d.record(pointer);
+
+    expect(buf.writeEvent).not.toHaveBeenCalled();
+    removeDispatcher(d);
+  });
+
+  it('removeDispatcher deactivates the MC dispatcher', () => {
+    const buf = makeMockBuffer();
+    const d = createMCDispatcher(buf);
+
+    removeDispatcher(d);
+    expect(d.active).toBe(false);
+
+    d.record(pointer);
+    expect(buf.writeEvent).not.toHaveBeenCalled();
+  });
+
+  it('adds dispatcher to globalDispatchers; removeDispatcher removes it', async () => {
+    const buf = makeMockBuffer();
+    const { globalDispatchers } = await import('../../src/dispatcher.js');
+    const sizeBefore = globalDispatchers.size;
+    const d = createMCDispatcher(buf);
+    expect(globalDispatchers.size).toBe(sizeBefore + 1);
+    removeDispatcher(d);
+    expect(globalDispatchers.size).toBe(sizeBefore);
   });
 });

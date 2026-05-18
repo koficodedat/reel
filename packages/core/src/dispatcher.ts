@@ -5,6 +5,8 @@ import type { RecordingEvent } from './recording/events.js';
 import type { SessionRecorderConfig } from './config/types.js';
 import { encode } from './transport/codec.js';
 import { writeSlot } from './transport/sab.js';
+import { PAYLOAD_OFFSET } from './transport/sab-constants.js';
+import type { MCBuffer } from './transport/mc.js';
 
 export interface Dispatcher {
   active: boolean;
@@ -37,4 +39,20 @@ export function createDispatcher(
 export function removeDispatcher(dispatcher: Dispatcher): void {
   dispatcher.active = false;
   globalDispatchers.delete(dispatcher);
+}
+
+export function createMCDispatcher(
+  buffer: MCBuffer,
+  onRecord?: (event: RecordingEvent) => void,
+): Dispatcher {
+  const dispatcher: Dispatcher = {
+    active: true,
+    record(event: RecordingEvent): void {
+      if (!dispatcher.active) return;
+      buffer.writeEvent(encode(event).subarray(PAYLOAD_OFFSET));
+      onRecord?.(event);
+    },
+  };
+  globalDispatchers.add(dispatcher);
+  return dispatcher;
 }
