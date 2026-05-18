@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DomReplayer } from '../../src/dom-replayer.js';
 import { initDoc } from '../../src/iframe.js';
 import type { RecordingEvent, FullSnapshotEvent, SerializedNode } from '@reel/core';
+import type { NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_ } from '@reel/core';
 
 function makeContainer() {
   const container = document.createElement('div');
@@ -232,5 +233,65 @@ describe('DomReplayer — mutations', () => {
     replayer.apply(snap);
     expect(iframe.contentDocument!.adoptedStyleSheets).toHaveLength(1);
     expect(() => replayer.apply({ type: 'css-replace', sheetId: 1, text: 'body { color: blue; }', ts: 100 })).not.toThrow();
+  });
+});
+
+describe('DomReplayer — observability event callbacks', () => {
+  it('calls onNetworkRequest when network-request event is applied', () => {
+    const onNetworkRequest = vi.fn();
+    const container = makeContainer();
+    const iframeLocal = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframeLocal, container, onNetworkRequest, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot());
+    const ev: NetworkRequestEvent = { type: 'network-request', method: 'GET', url: 'https://api.example.com', status: 200, ts: 100, durationMs: 42 };
+    r.apply(ev);
+    expect(onNetworkRequest).toHaveBeenCalledWith(ev);
+  });
+
+  it('calls onConsole when console event is applied', () => {
+    const onConsole = vi.fn();
+    const container = makeContainer();
+    const iframeLocal = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframeLocal, container, onConsole, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot());
+    const ev: ConsoleEvent = { type: 'console', level: 'log', args: ['hello'], ts: 200 };
+    r.apply(ev);
+    expect(onConsole).toHaveBeenCalledWith(ev);
+  });
+
+  it('calls onAppError when error event is applied', () => {
+    const onAppError = vi.fn();
+    const container = makeContainer();
+    const iframeLocal = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframeLocal, container, onAppError, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot());
+    const ev: ErrorEvent_ = { type: 'error', kind: 'onerror', message: 'boom', ts: 300 };
+    r.apply(ev);
+    expect(onAppError).toHaveBeenCalledWith(ev);
+  });
+
+  it('calls onCustom when custom event is applied', () => {
+    const onCustom = vi.fn();
+    const container = makeContainer();
+    const iframeLocal = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframeLocal, container, onCustom, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot());
+    const ev: CustomEvent_ = { type: 'custom', name: 'purchase', data: { items: 2 }, ts: 400 };
+    r.apply(ev);
+    expect(onCustom).toHaveBeenCalledWith(ev);
+  });
+
+  it('does not crash when no callbacks are provided', () => {
+    const container = makeContainer();
+    const iframeLocal = makeIframe(container);
+    const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+    const r = new DomReplayer({ iframe: iframeLocal, container, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
+    r.apply(minSnapshot());
+    const ev: NetworkRequestEvent = { type: 'network-request', method: 'GET', url: 'https://x.com', status: 200, ts: 500, durationMs: 10 };
+    expect(() => r.apply(ev)).not.toThrow();
   });
 });

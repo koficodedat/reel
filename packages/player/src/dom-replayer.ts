@@ -1,10 +1,14 @@
-import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState } from '@reel/core';
+import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_ } from '@reel/core';
 import { applyLetterbox, initDoc } from './iframe.js';
 
 export interface DomReplayerOptions {
   iframe: HTMLIFrameElement;
   container: HTMLElement;
   onNavigation?: (url: string, method: 'push' | 'replace' | 'pop') => void;
+  onNetworkRequest?: (event: NetworkRequestEvent) => void;
+  onConsole?: (event: ConsoleEvent) => void;
+  onAppError?: (event: ErrorEvent_) => void;
+  onCustom?: (event: CustomEvent_) => void;
   ResizeObserverCtor?: typeof ResizeObserver;
 }
 
@@ -12,6 +16,10 @@ export class DomReplayer {
   readonly #iframe: HTMLIFrameElement;
   readonly #container: HTMLElement;
   readonly #onNavigation: (url: string, method: 'push' | 'replace' | 'pop') => void;
+  readonly #onNetworkRequest: ((event: NetworkRequestEvent) => void) | undefined;
+  readonly #onConsole: ((event: ConsoleEvent) => void) | undefined;
+  readonly #onAppError: ((event: ErrorEvent_) => void) | undefined;
+  readonly #onCustom: ((event: CustomEvent_) => void) | undefined;
   readonly #ResizeObserver: typeof ResizeObserver;
 
   #nodeMap = new Map<number, Node>();
@@ -22,6 +30,10 @@ export class DomReplayer {
     this.#iframe = opts.iframe;
     this.#container = opts.container;
     this.#onNavigation = opts.onNavigation ?? (() => {});
+    this.#onNetworkRequest = opts.onNetworkRequest;
+    this.#onConsole = opts.onConsole;
+    this.#onAppError = opts.onAppError;
+    this.#onCustom = opts.onCustom;
     this.#ResizeObserver = opts.ResizeObserverCtor ?? window.ResizeObserver;
   }
 
@@ -119,7 +131,11 @@ export class DomReplayer {
         this.#onNavigation(event.url, event.method);
         break;
       }
-      // No-ops in Phase 1.10: pointer, keyboard, focus, selection, clipboard, drag, visibility
+      case 'network-request': { this.#onNetworkRequest?.(event); break; }
+      case 'console':         { this.#onConsole?.(event); break; }
+      case 'error':           { this.#onAppError?.(event); break; }
+      case 'custom':          { this.#onCustom?.(event); break; }
+      // No-ops in Phase 1.11: pointer, keyboard, focus, selection, clipboard, drag, visibility
       default: break;
     }
   }
