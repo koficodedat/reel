@@ -187,6 +187,35 @@ describe('DOMObserver — attachShadow patch', () => {
   });
 });
 
+describe('DOMObserver — attachShadow before DOM insertion', () => {
+  it('includes shadowRoot in node-added when attachShadow called before DOM insertion', async () => {
+    // Create element and attach shadow BEFORE appending to DOM
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' });
+    const span = document.createElement('span');
+    host.shadowRoot!.appendChild(span);
+
+    // Now add host to the DOM — this triggers handleNodeAdded
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    container.appendChild(host);
+    await Promise.resolve();
+
+    // Find the node-added event for the host (the one with a shadowRoot)
+    const nodeAddedForHost = events.find(
+      e => e.type === 'node-added' && e.serialized?.tagName === 'div' && e.serialized?.shadowRoot
+    );
+    expect(nodeAddedForHost).toBeDefined();
+    expect(nodeAddedForHost!.type).toBe('node-added');
+    if (nodeAddedForHost?.type === 'node-added') {
+      expect(nodeAddedForHost.serialized.shadowRoot).toBeDefined();
+      expect(nodeAddedForHost.serialized.shadowRoot!.nodeType).toBe(11);
+    }
+
+    document.body.removeChild(container);
+  });
+});
+
 describe('DOMObserver — shadow mutation observation', () => {
   it('mutations inside a shadow root are observed after attachShadow', async () => {
     const host = document.createElement('div');

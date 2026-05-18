@@ -11,6 +11,7 @@ export class DOMObserver {
   private observer: MutationObserver;
   private origAttachShadow: typeof Element.prototype.attachShadow | null = null;
   private shadowObservers = new Map<ShadowRoot, MutationObserver>();
+  private pendingShadowHosts = new Set<Element>();
 
   constructor(
     private onSheetAdded: (node: HTMLStyleElement | HTMLLinkElement) => void,
@@ -44,6 +45,7 @@ export class DOMObserver {
     }
     for (const obs of this.shadowObservers.values()) obs.disconnect();
     this.shadowObservers.clear();
+    this.pendingShadowHosts.clear();
   }
 
   private patchAttachShadow(): void {
@@ -52,7 +54,15 @@ export class DOMObserver {
     this.origAttachShadow = Element.prototype.attachShadow;
     Element.prototype.attachShadow = function(init) {
       const shadowRoot = self.origAttachShadow!.call(this, init);
-      if (init.mode === 'open') self.observeShadowRoot(shadowRoot, this as Element);
+      if (init.mode === 'open') {
+        if ((this as Element).isConnected) {
+          self.observeShadowRoot(shadowRoot, this as Element);
+        } else {
+          // Host not yet in DOM — defer shadow-root event to handleNodeAdded
+          self.pendingShadowHosts.add(this as Element);
+          self.watchShadowRoot(shadowRoot);
+        }
+      }
       return shadowRoot;
     };
   }
@@ -122,6 +132,28 @@ export class DOMObserver {
     const parentId = nodeRegistry.getId(parent as Element);
     const nextSiblingId = nextSibling ? nodeRegistry.getId(nextSibling as Element) : null;
     const serialized = serializeElement(sanitized);
+
+    // If attachShadow was called before insertion, include the shadow root now.
+    if (node.shadowRoot && this.pendingShadowHosts.has(node)) {
+      this.pendingShadowHosts.delete(node);
+      const shadowChildren: SerializedNode[] = [];
+      for (const child of Array.from(node.shadowRoot.childNodes)) {
+        const s = serializeNode(child, this.blockSelectors, this.maskInputs, this.maskSelectors);
+        if (s !== null) shadowChildren.push(s);
+      }
+      serialized.shadowRoot = {
+        nodeType: 11,
+        nodeId: nodeRegistry.getId(node.shadowRoot),
+        childNodes: shadowChildren,
+      };
+      if (node.shadowRoot.adoptedStyleSheets?.length) {
+        serialized.shadowRoot.adoptedSheets = Array.from(node.shadowRoot.adoptedStyleSheets).map(sheet => {
+          try { return Array.from(sheet.cssRules).map(r => r.cssText).join('\n'); } catch { return ''; }
+        });
+      }
+      this.watchShadowRoot(node.shadowRoot); // ensure observer is still active (watchShadowRoot is idempotent)
+    }
+
     emit({ type: 'node-added', nodeId, parentId, nextSiblingId, serialized });
 
     const tag = node.tagName.toLowerCase();

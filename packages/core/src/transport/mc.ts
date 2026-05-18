@@ -25,7 +25,6 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   const bufferAvailable = [true, true];
   let activeIdx = 0;
   let view = new Uint8Array(buffers[0]!);
-  let dataView = new DataView(buffers[0]!);
   let writeOffset = 0;
 
   function flushTick(): void {
@@ -40,7 +39,6 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
 
     activeIdx ^= 1;
     view = new Uint8Array(buffers[activeIdx]!);
-    dataView = new DataView(buffers[activeIdx]!);
     writeOffset = 0;
     bufferAvailable[sendIdx] = false;
 
@@ -48,14 +46,12 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   }
 
   function writeEvent(data: Uint8Array): void {
-    const total = 4 + data.byteLength;
-    if (writeOffset + total > batchSizeBytes) {
+    if (writeOffset + data.byteLength > batchSizeBytes) {
       onOverflow('mc-event-exceeds-buffer');
       return;
     }
-    dataView.setUint32(writeOffset, data.byteLength, true);
-    view.set(data, writeOffset + 4);
-    writeOffset += total;
+    view.set(data, writeOffset);
+    writeOffset += data.byteLength;
     if (writeOffset > batchSizeBytes * 0.75) flushTick();
   }
 
