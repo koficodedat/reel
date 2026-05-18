@@ -147,7 +147,7 @@ function encodeNode(w: Writer, node: SerializedNode): void {
   w.utf8(node.tagName ?? '', 1);
   if (blocked) return; // nodeFlags = 0x01 only; no further sections
 
-  // Shadow-root encoding deferred to a later phase; SerializedNode has no shadow fields yet.
+  // Task 3: encode node-level shadowRoot/adoptedSheets via flag bits 0x10/0x20 (not yet written).
   if (hasAttributes) {
     const entries = Object.entries(node.attributes!);
     w.u8(entries.length);
