@@ -135,6 +135,25 @@ export class DomReplayer {
       case 'console':         { this.#onConsole?.(event); break; }
       case 'error':           { this.#onAppError?.(event); break; }
       case 'custom':          { this.#onCustom?.(event); break; }
+      case 'shadow-root': {
+        const host = this.#nodeMap.get(event.hostId) as Element | undefined;
+        if (!host) { this.#warn(event.hostId); return; }
+        const sr = host.attachShadow({ mode: 'open' });
+        this.#nodeMap.set(event.shadowRoot.nodeId, sr);
+        const doc = this.#iframe.contentDocument!;
+        for (const child of event.shadowRoot.childNodes ?? []) {
+          sr.appendChild(this.#buildNode(child, doc, []));
+        }
+        if (event.shadowRoot.adoptedSheets?.length) {
+          const sheets = event.shadowRoot.adoptedSheets.map(css => {
+            const s = new CSSStyleSheet();
+            try { s.replaceSync(css); } catch { /* jsdom */ }
+            return s;
+          });
+          try { sr.adoptedStyleSheets = sheets; } catch { /* jsdom */ }
+        }
+        break;
+      }
       // No-ops in Phase 1.11: pointer, keyboard, focus, selection, clipboard, drag, visibility
       default: break;
     }
@@ -205,6 +224,21 @@ export class DomReplayer {
     for (const [k, v] of Object.entries(node.attributes ?? {})) el.setAttribute(k, v);
     if (node.formState) formStateQueue.push({ el, fs: node.formState });
     for (const child of node.childNodes ?? []) el.appendChild(this.#buildNode(child, doc, formStateQueue));
+    if (node.shadowRoot) {
+      const sr = el.attachShadow({ mode: 'open' });
+      this.#nodeMap.set(node.shadowRoot.nodeId, sr);
+      for (const child of node.shadowRoot.childNodes ?? []) {
+        sr.appendChild(this.#buildNode(child, doc, formStateQueue));
+      }
+      if (node.shadowRoot.adoptedSheets?.length) {
+        const sheets = node.shadowRoot.adoptedSheets.map(css => {
+          const s = new CSSStyleSheet();
+          try { s.replaceSync(css); } catch { /* jsdom */ }
+          return s;
+        });
+        try { sr.adoptedStyleSheets = sheets; } catch { /* jsdom */ }
+      }
+    }
     return el;
   }
 

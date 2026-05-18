@@ -236,6 +236,87 @@ describe('DomReplayer — mutations', () => {
   });
 });
 
+describe('DomReplayer — shadow-root in snapshot (#buildNode)', () => {
+  let replayer: DomReplayer;
+  let iframe: HTMLIFrameElement;
+
+  beforeEach(() => {
+    const container = makeContainer();
+    iframe = makeIframe(container);
+    replayer = makeReplayer(iframe, container);
+  });
+
+  it('attaches open shadow root and populates nodeMap for shadow container nodeId', () => {
+    const snap = minSnapshot();
+    // Add a shadow host to body with a shadow root
+    snap.node.childNodes![1]!.childNodes = [{
+      nodeType: 1, nodeId: 10, tagName: 'div',
+      shadowRoot: {
+        nodeType: 11, nodeId: 20, tagName: '',
+        childNodes: [{ nodeType: 1, nodeId: 21, tagName: 'span', childNodes: [] }],
+      },
+    }];
+
+    replayer.apply(snap);
+
+    const doc = iframe.contentDocument!;
+    const host = doc.querySelector('div');
+    expect(host?.shadowRoot).not.toBeNull();
+    expect(host?.shadowRoot?.querySelector('span')).not.toBeNull();
+  });
+});
+
+describe('DomReplayer — shadow-root event (apply)', () => {
+  let replayer: DomReplayer;
+  let iframe: HTMLIFrameElement;
+
+  beforeEach(() => {
+    const container = makeContainer();
+    iframe = makeIframe(container);
+    replayer = makeReplayer(iframe, container);
+    replayer.apply(minSnapshot());
+  });
+
+  it('attaches shadow root on known host from shadow-root event', () => {
+    // Add a host element to body via node-added first
+    const addHost: RecordingEvent = {
+      type: 'node-added',
+      nodeId: 50, parentId: 3, nextSiblingId: null,
+      serialized: { nodeType: 1, nodeId: 50, tagName: 'div', childNodes: [] },
+    };
+    replayer.apply(addHost);
+
+    const srEvent: RecordingEvent = {
+      type: 'shadow-root',
+      hostId: 50,
+      shadowRoot: {
+        nodeType: 11, nodeId: 60, tagName: '',
+        childNodes: [{ nodeType: 1, nodeId: 61, tagName: 'span', childNodes: [] }],
+      },
+      ts: 100,
+    };
+    replayer.apply(srEvent);
+
+    const doc = iframe.contentDocument!;
+    const host = doc.querySelector('div');
+    expect(host?.shadowRoot).not.toBeNull();
+    expect(host?.shadowRoot?.querySelector('span')).not.toBeNull();
+  });
+
+  it('warns and does not throw for unknown hostId in shadow-root event', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const srEvent: RecordingEvent = {
+      type: 'shadow-root',
+      hostId: 9999,
+      shadowRoot: { nodeType: 11, nodeId: 100, tagName: '', childNodes: [] },
+      ts: 100,
+    };
+    expect(() => replayer.apply(srEvent)).not.toThrow();
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+});
+
 describe('DomReplayer — observability event callbacks', () => {
   it('calls onNetworkRequest when network-request event is applied', () => {
     const onNetworkRequest = vi.fn();
