@@ -2,6 +2,10 @@ export type OverflowReason = 'mc-buffers-in-flight' | 'mc-event-exceeds-buffer';
 
 export interface MCBufferOptions {
   batchSizeBytes: number;
+  /** Optional pre-allocated double-buffers. When supplied, batchSizeBytes is
+   *  used only for overflow detection; the caller is responsible for ensuring
+   *  each buffer is at least batchSizeBytes bytes. */
+  buffers?: [ArrayBuffer, ArrayBuffer];
   onFlush: (buf: ArrayBuffer, byteLength: number, sendIdx: number) => void;
   onOverflow: (reason: OverflowReason) => void;
 }
@@ -15,10 +19,9 @@ export interface MCBuffer {
 export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   const { batchSizeBytes, onFlush, onOverflow } = opts;
 
-  const buffers: ArrayBuffer[] = [
-    new ArrayBuffer(batchSizeBytes),
-    new ArrayBuffer(batchSizeBytes),
-  ];
+  const buffers: ArrayBuffer[] = opts.buffers
+    ? [opts.buffers[0], opts.buffers[1]]
+    : [new ArrayBuffer(batchSizeBytes), new ArrayBuffer(batchSizeBytes)];
   const bufferAvailable = [true, true];
   let activeIdx = 0;
   let view = new Uint8Array(buffers[0]!);

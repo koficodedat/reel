@@ -52,6 +52,16 @@ export class EventStore {
     if (this.#bufferedBytes >= this.#config.maxBytes) this.#tryFlush();
   }
 
+  // Raw batch append — used by the MC transport path where the MCBuffer has already
+  // framed events into a length-prefixed batch. Copies the slice into the buffer and
+  // schedules a flush when the size threshold is reached.
+  appendRaw(data: Uint8Array): void {
+    if (!this.#db || this.#closed) return;
+    this.#buffer.push(data.slice());
+    this.#bufferedBytes += data.byteLength;
+    if (this.#bufferedBytes >= this.#config.maxBytes) this.#tryFlush();
+  }
+
   #tryFlush(): void {
     if (this.#flushing || this.#closed) return;
     this.#flushing = this.flush().then(() => {

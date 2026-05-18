@@ -4,6 +4,8 @@ import { readLoop } from './read-loop.js';
 import { decode } from '../transport/codec.js';
 import { openDB } from '../storage/idb.js';
 import { EventStore } from './event-store.js';
+import { createMCBuffer } from '../transport/mc.js';
+import type { MCBuffer } from '../transport/mc.js';
 import type { RecordingEvent } from '../recording/events.js';
 import type { SlotProcessor } from './read-loop.js';
 
@@ -16,6 +18,8 @@ interface InitMessage {
   startedAt: number;
   url:       string;
 }
+
+type MCInitMessage = { type: 'mc-init'; buffers: [ArrayBuffer, ArrayBuffer] };
 
 export function createProcessSlot(
   store: Pick<EventStore, 'append'>,
@@ -39,6 +43,50 @@ export function createFlushHandler(
 ): (msg: MessageEvent) => Promise<void> {
   return async (msg: MessageEvent) => {
     if (msg.data?.type === 'flush') await store.flush();
+  };
+}
+
+// Exported for testability — creates a message handler for the MC transport path.
+// The handler returns { mcBuffer } after mc-init so tests can interact with the MCBuffer.
+export function createMCHandler(
+  store: Pick<EventStore, 'appendRaw' | 'close'>,
+  post: (msg: object, transfer?: ArrayBuffer[]) => void,
+): (msg: MessageEvent) => Promise<{ mcBuffer: MCBuffer } | undefined> {
+  let mcBuffer: MCBuffer | null = null;
+
+  return async (msg: MessageEvent): Promise<{ mcBuffer: MCBuffer } | undefined> => {
+    const data = msg.data as { type: string; buffers?: [ArrayBuffer, ArrayBuffer]; sendIdx?: number; buf?: ArrayBuffer };
+    if (!data) return undefined;
+
+    if (data.type === 'mc-init') {
+      const [buf0, buf1] = data.buffers!;
+      mcBuffer = createMCBuffer({
+        batchSizeBytes: 65536,
+        buffers: [buf0, buf1],
+        onFlush(buf: ArrayBuffer, byteLength: number, sendIdx: number) {
+          store.appendRaw(new Uint8Array(buf, 0, byteLength));
+          post({ type: 'mc-flush', buf, sendIdx }, [buf]);
+        },
+        onOverflow() {
+          // no-op — MCBuffer silently drops on overflow
+        },
+      });
+      post({ type: 'mc-ready' });
+      return { mcBuffer };
+    }
+
+    if (data.type === 'mc-flush-ack') {
+      mcBuffer?.returnBuffer(data.sendIdx!, data.buf!);
+      return undefined;
+    }
+
+    if (data.type === 'stop') {
+      mcBuffer?.flushTick();
+      await store.close();
+      return undefined;
+    }
+
+    return undefined;
   };
 }
 
