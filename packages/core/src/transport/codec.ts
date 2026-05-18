@@ -26,6 +26,10 @@ const FOCUS_KIND_IDX: Readonly<Record<string, number>> = { focusin: 0, focusout:
 const NAV_METHOD_IDX: Readonly<Record<string, number>> = { push: 0, replace: 1, pop: 2 };
 const CLIPBOARD_KIND_IDX: Readonly<Record<string, number>> = { paste: 0, copy: 1, cut: 2 };
 const DRAG_KIND_IDX: Readonly<Record<string, number>> = { dragstart: 0, drop: 1 };
+const CONSOLE_LEVEL_IDX: Readonly<Record<string, number>> = { log: 0, warn: 1, error: 2, info: 3, debug: 4 };
+const CONSOLE_LEVEL_NAMES = ['log', 'warn', 'error', 'info', 'debug'] as const;
+const ERROR_KIND_IDX: Readonly<Record<string, number>> = { onerror: 0, unhandledrejection: 1 };
+const ERROR_KIND_NAMES = ['onerror', 'unhandledrejection'] as const;
 
 // ── Writer ────────────────────────────────────────────────────────────────────
 
@@ -420,18 +424,16 @@ export function encode(event: RecordingEvent): Uint8Array {
     }
     case 'console': {
       eventTypeId = EVENT_TYPE.CONSOLE;
-      const LEVEL_IDX: Record<string, number> = { log: 0, warn: 1, error: 2, info: 3, debug: 4 };
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(LEVEL_IDX[event.level] ?? 0);
+      w.u8(CONSOLE_LEVEL_IDX[event.level] ?? 0);
       w.u8(event.args.length);
       for (const arg of event.args) w.utf8(arg, 4);
       break;
     }
     case 'error': {
       eventTypeId = EVENT_TYPE.ERROR_;
-      const KIND_IDX: Record<string, number> = { onerror: 0, unhandledrejection: 1 };
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
-      w.u8(KIND_IDX[event.kind] ?? 0);
+      w.u8(ERROR_KIND_IDX[event.kind] ?? 0);
       w.utf8(event.message, 2);
       const fieldFlags =
         (event.source  !== undefined ? 0x01 : 0) |
@@ -612,16 +614,14 @@ function decodeFromReader(r: Reader): RecordingEvent {
                requestBodySize, responseBodySize, requestBody, responseBody };
     }
     case EVENT_TYPE.CONSOLE: {
-      const LEVELS = ['log', 'warn', 'error', 'info', 'debug'] as const;
-      const level = LEVELS[r.u8()] ?? 'log';
+      const level = CONSOLE_LEVEL_NAMES[r.u8()] ?? 'log';
       const argCount = r.u8();
       const args: string[] = [];
       for (let i = 0; i < argCount; i++) args.push(r.utf8(r.u32()));
       return { type: 'console', level, args, ts: tsRaw };
     }
     case EVENT_TYPE.ERROR_: {
-      const KINDS = ['onerror', 'unhandledrejection'] as const;
-      const kind = KINDS[r.u8()] ?? 'onerror';
+      const kind = ERROR_KIND_NAMES[r.u8()] ?? 'onerror';
       const message = r.utf8(r.u16());
       const fieldFlags = r.u8();
       const source = (fieldFlags & 0x01) ? r.utf8(r.u16()) : undefined;

@@ -129,7 +129,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     onNavigation(url, method) { emit('navigation', { url, method }); },
     onNetworkRequest(event) { emit('network-request', event); },
     onConsole(event)        { emit('console', event); },
-    onAppError(event)       { emit('app-error', event); },
+    onAppError(event)       { emit('app-error', event); }, // recorded as 'error'; surfaced as 'app-error' to avoid collision with internal player failures
     onCustom(event)         { emit('custom', event); },
   });
 
@@ -216,7 +216,38 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
 
   // ── Public API ────────────────────────────────────────────────────────────────
 
-  const player = {
+  type PlayerHandler =
+    | ((e: NetworkRequestEvent) => void)
+    | ((e: ConsoleEvent) => void)
+    | ((e: ErrorEvent_) => void)
+    | ((e: CustomEvent_) => void)
+    | ((err: Error) => void)
+    | ((...args: unknown[]) => void);
+
+  function on(event: 'network-request', handler: (e: NetworkRequestEvent) => void): Player;
+  function on(event: 'console',         handler: (e: ConsoleEvent) => void): Player;
+  function on(event: 'app-error',       handler: (e: ErrorEvent_) => void): Player;
+  function on(event: 'custom',          handler: (e: CustomEvent_) => void): Player;
+  function on(event: 'error',           handler: (err: Error) => void): Player;
+  function on(event: string,            handler: (...args: unknown[]) => void): Player;
+  function on(event: string, handler: PlayerHandler): Player {
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event)!.add(handler as (...args: unknown[]) => void);
+    return player;
+  }
+
+  function off(event: 'network-request', handler: (e: NetworkRequestEvent) => void): Player;
+  function off(event: 'console',         handler: (e: ConsoleEvent) => void): Player;
+  function off(event: 'app-error',       handler: (e: ErrorEvent_) => void): Player;
+  function off(event: 'custom',          handler: (e: CustomEvent_) => void): Player;
+  function off(event: 'error',           handler: (err: Error) => void): Player;
+  function off(event: string,            handler: (...args: unknown[]) => void): Player;
+  function off(event: string, handler: PlayerHandler): Player {
+    listeners.get(event)?.delete(handler as (...args: unknown[]) => void);
+    return player;
+  }
+
+  const player: Player = {
     play(): void {
       if (state === 'loading' || state === 'ended') return;
       assertAlive();
@@ -369,16 +400,8 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       };
     },
 
-    on(event: string, handler: (...args: unknown[]) => void): Player {
-      if (!listeners.has(event)) listeners.set(event, new Set());
-      listeners.get(event)!.add(handler);
-      return player;
-    },
-
-    off(event: string, handler: (...args: unknown[]) => void): Player {
-      listeners.get(event)?.delete(handler);
-      return player;
-    },
+    on,
+    off,
 
     destroy(): void {
       if (state === 'destroyed') return;
@@ -390,7 +413,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       worker.terminate();
       destroyIframe();
     },
-  } as unknown as Player;
+  };
 
   return player;
 }

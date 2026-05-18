@@ -44,6 +44,20 @@ afterEach(() => {
 });
 
 describe('ObservabilityCapture — install/uninstall', () => {
+  it('install() is idempotent — calling twice does not double-patch globals', () => {
+    const cap = new ObservabilityCapture(resolveConfig({ observability: { captureConsole: true } }));
+    const origLog = console.log;
+    cap.install();
+    const patchedOnce = console.log;
+    expect(patchedOnce).not.toBe(origLog);
+
+    cap.install(); // second call should be a no-op
+    expect(console.log).toBe(patchedOnce); // still the same patched function, not double-patched
+
+    cap.uninstall();
+    expect(console.log).toBe(origLog); // restored correctly
+  });
+
   it('restores window.fetch on uninstall', () => {
     const cap = new ObservabilityCapture(makeConfig());
     cap.install();

@@ -438,6 +438,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   }
 
   function setLogLevel(level: 'debug' | 'info' | 'warn' | 'error'): void {
+    // Stores the configured log level. No built-in sink reads this yet —
+    // consumers filtering log output should use on('stats',...) or wire their own handler.
     cfg.logLevel = level;
   }
   function track(name: string, data?: unknown): void {
@@ -472,20 +474,24 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     };
   }
 
-  function on(event: string, handler: (...args: unknown[]) => void): Recorder {
+  function on(event: 'stats', handler: (stats: RecorderStats) => void): Recorder;
+  function on(event: string, handler: (...args: unknown[]) => void): Recorder;
+  function on(event: string, handler: ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
     if (!listeners.has(event)) listeners.set(event, []);
-    listeners.get(event)!.push(handler);
+    listeners.get(event)!.push(handler as (...args: unknown[]) => void);
     return recorder;
   }
 
-  function off(event: string, handler: (...args: unknown[]) => void): Recorder {
+  function off(event: 'stats', handler: (stats: RecorderStats) => void): Recorder;
+  function off(event: string, handler: (...args: unknown[]) => void): Recorder;
+  function off(event: string, handler: ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
     const handlers = listeners.get(event);
     if (!handlers) return recorder;
-    const idx = handlers.indexOf(handler);
+    const idx = handlers.indexOf(handler as (...args: unknown[]) => void);
     if (idx !== -1) handlers.splice(idx, 1);
     return recorder;
   }
 
-  const recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats } as unknown as Recorder;
+  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats };
   return recorder;
 }

@@ -68,6 +68,7 @@ function hashStr(s: string): string {
 
 export class ObservabilityCapture {
   readonly #config: SessionRecorderConfig;
+  #installed = false;
   #origFetch: typeof window.fetch | null = null;
   #origXHROpen: typeof XMLHttpRequest.prototype.open | null = null;
   #origXHRSend: typeof XMLHttpRequest.prototype.send | null = null;
@@ -79,6 +80,8 @@ export class ObservabilityCapture {
   constructor(config: SessionRecorderConfig) { this.#config = config; }
 
   install(): void {
+    if (this.#installed) return;
+    this.#installed = true;
     const obs = this.#config.observability;
     if (obs.captureNetwork) this.#installNetwork();
     if (obs.captureConsole) this.#installConsole();
@@ -86,6 +89,8 @@ export class ObservabilityCapture {
   }
 
   uninstall(): void {
+    if (!this.#installed) return;
+    this.#installed = false;
     if (this.#origFetch !== null) {
       window.fetch = this.#origFetch;
       this.#origFetch = null;
