@@ -188,7 +188,7 @@ export class ObservabilityCapture {
           ts: 0, reqBodySize: undefined, reqBody: undefined,
         };
         if (async === undefined) {
-          return origXHROpen.call(this, method, url);
+          return origXHROpen.call(this, method, url, true);
         }
         return origXHROpen.call(this, method, url, async, username, password);
       };

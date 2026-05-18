@@ -486,6 +486,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return recorder;
   }
 
-  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats };
+  const recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats } as unknown as Recorder;
   return recorder;
 }

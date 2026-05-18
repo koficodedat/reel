@@ -44,6 +44,7 @@ export function createFlushHandler(
 
 // Guard: only run worker bootstrap when executing inside a real Worker context.
 // Importing this module in tests (Node/jsdom) must not call postMessage / access self.
+declare var WorkerGlobalScope: { new(): object; prototype: object } | undefined;
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   postMessage({ type: 'ready' });
 

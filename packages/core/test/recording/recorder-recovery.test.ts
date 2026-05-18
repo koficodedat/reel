@@ -13,7 +13,7 @@ vi.mock('../../src/no-op-recorder.js', async (importOriginal) => {
 });
 
 const pointerEvent: PointerEvent_ = {
-  type: 'pointer', kind: 'pointerdown', targetNodeId: 7, retargeted: false, ts: 200,
+  type: 'pointer', kind: 'pointerdown', targetNodeId: 7, x: 0, y: 0, retargeted: false, ts: 200,
 };
 
 function makeReadyWorker() {
@@ -238,6 +238,6 @@ describe('recovery scan — locked-down removeItem', () => {
     });
 
     const w = makeReadyWorker();
-    await expect(startRecorder(w)).resolves.toBeDefined();
+    await expect(startRecorder(w)).resolves.toMatchObject({ start: expect.any(Function) });
   });
 });

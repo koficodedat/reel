@@ -216,7 +216,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
 
   // ── Public API ────────────────────────────────────────────────────────────────
 
-  const player: Player = {
+  const player = {
     play(): void {
       if (state === 'loading' || state === 'ended') return;
       assertAlive();
@@ -390,7 +390,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
       worker.terminate();
       destroyIframe();
     },
-  };
+  } as unknown as Player;
 
   return player;
 }

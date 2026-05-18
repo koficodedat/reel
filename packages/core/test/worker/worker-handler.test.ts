@@ -29,7 +29,7 @@ function mockStore() {
 }
 
 const pointerEvent: PointerEvent_ = {
-  type: 'pointer', kind: 'pointerdown', targetNodeId: 42, retargeted: false, ts: 100,
+  type: 'pointer', kind: 'pointerdown', targetNodeId: 42, x: 0, y: 0, retargeted: false, ts: 100,
 };
 
 describe('createProcessSlot: direct invocation', () => {

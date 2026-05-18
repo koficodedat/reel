@@ -55,7 +55,7 @@ window.__testHooks = {
   },
 
   getStats() {
-    return window.__recorder?.getStats() ?? { state: 'no-recorder', totalEvents: 0 };
+    return (window.__recorder?.getStats() ?? { state: 'no-recorder', totalEvents: 0 }) as { state: string; totalEvents: number };
   },
 
   injectCrash(): void {

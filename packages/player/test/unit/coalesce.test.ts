@@ -75,7 +75,7 @@ describe('CoalesceBuffer', () => {
 
   it('no-op events (pointer, keyboard, focus, visibility, etc.) are kept as structural', () => {
     const buf = new CoalesceBuffer();
-    const ptr: RecordingEvent = { type: 'pointer', kind: 'pointermove', targetNodeId: 1, retargeted: false, ts: 100 };
+    const ptr: RecordingEvent = { type: 'pointer', kind: 'pointermove', targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 100 };
     const vis: RecordingEvent = { type: 'visibility', hidden: true, ts: 200 };
     buf.push(ptr);
     buf.push(vis);

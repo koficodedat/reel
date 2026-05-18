@@ -232,7 +232,7 @@ describe('ObservabilityCapture — errors', () => {
 
     const cap = new ObservabilityCapture(makeConfig());
     cap.install();
-    window.onerror?.('err', 'f.js', 1, 0, null);
+    window.onerror?.('err', 'f.js', 1, 0, null as unknown as Error | undefined);
     cap.uninstall();
 
     expect(original).toHaveBeenCalledOnce();

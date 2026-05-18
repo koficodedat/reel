@@ -4,7 +4,7 @@ import { globalDispatchers } from '../../src/dispatcher.js';
 import type { PointerEvent_ } from '../../src/recording/events.js';
 
 const pointerEvent: PointerEvent_ = {
-  type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100,
+  type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 100,
 };
 
 afterEach(() => {
@@ -86,9 +86,9 @@ describe('ShadowBuffer — eviction', () => {
   });
 
   it('evicts in FIFO order: oldest events removed first', () => {
-    const eventA = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 1, retargeted: false, ts: 1 };
-    const eventB = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 2, retargeted: false, ts: 2 };
-    const eventC = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 3, retargeted: false, ts: 3 };
+    const eventA = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 1 };
+    const eventB = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 2, x: 0, y: 0, retargeted: false, ts: 2 };
+    const eventC = { type: 'pointer' as const, kind: 'pointerdown' as const, targetNodeId: 3, x: 0, y: 0, retargeted: false, ts: 3 };
 
     // Set maxBytes to hold exactly 2 events
     const singleSize = JSON.stringify(eventA).length;
