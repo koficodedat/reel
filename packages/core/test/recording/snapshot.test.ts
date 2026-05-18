@@ -406,4 +406,20 @@ describe('takeSnapshot — open shadow roots', () => {
     const snap = takeSnapshot(host, []);
     expect(snap.node.shadowRoot).toBeUndefined();
   });
+
+  it('includes adoptedSheets on shadowRoot when shadow root has adoptedStyleSheets', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const sr = host.attachShadow({ mode: 'open' });
+
+    const sheet = new CSSStyleSheet();
+    sheet.insertRule('.shadow { color: blue }', 0);
+    (sr as unknown as Record<string, unknown>).adoptedStyleSheets = [sheet];
+
+    const snap = takeSnapshot(host, []);
+    expect(snap.node.shadowRoot!.adoptedSheets).toHaveLength(1);
+    expect(snap.node.shadowRoot!.adoptedSheets![0]).toContain('.shadow');
+
+    document.body.removeChild(host);
+  });
 });
