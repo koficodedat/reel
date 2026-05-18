@@ -1,30 +1,14 @@
 import { nodeRegistry } from './node-registry.js';
 import { emit } from './emit.js';
-import { shouldMaskValue } from './privacy-utils.js';
+import { shouldMaskValue, redactUrl } from './privacy-utils.js';
 import type { SessionRecorderConfig } from '../config/types.js';
-
-function redactUrl(url: string, params: string[], pattern?: RegExp): string {
-  try {
-    const u = new URL(url, location.href);
-    for (const p of params) {
-      if (u.searchParams.has(p)) u.searchParams.set(p, '[REDACTED]');
-    }
-    if (pattern) {
-      const p = new RegExp(pattern.source, pattern.flags); // clone to avoid mutating caller's object
-      for (const key of Array.from(u.searchParams.keys())) {
-        p.lastIndex = 0; // reset per-iteration: g/y flags advance lastIndex after a match
-        if (p.test(key)) u.searchParams.set(key, '[REDACTED]');
-      }
-    }
-    return u.toString();
-  } catch { return url; }
-}
 
 export class EventCapturer {
   private listeners: Array<{ target: EventTarget; type: string; handler: EventListener }> = [];
   private prevPushState: typeof history.pushState | null = null;
   private prevReplaceState: typeof history.replaceState | null = null;
   private lastScrollTs = -Infinity; // -Infinity ensures first scroll always emits (∞ elapsed)
+  private lastMoveTs = -Infinity;
 
   constructor(private config: SessionRecorderConfig) {}
 
@@ -99,11 +83,17 @@ export class EventCapturer {
 
   private handlePointer = (e: Event): void => {
     const pe = e as PointerEvent;
+    if (pe.type === 'pointermove') {
+      const now = performance.now();
+      if (now - this.lastMoveTs < 50) return;
+      this.lastMoveTs = now;
+    }
     const path = pe.composedPath();
     const raw = path.length > 0 ? path[0] : pe.target;
     if (!(raw instanceof Element)) return;
     emit({ type: 'pointer', kind: pe.type as 'pointerdown' | 'pointermove' | 'pointerup',
-           targetNodeId: nodeRegistry.getId(raw), retargeted: raw !== pe.target, ts: pe.timeStamp });
+           targetNodeId: nodeRegistry.getId(raw), x: pe.clientX, y: pe.clientY,
+           retargeted: raw !== pe.target, ts: pe.timeStamp });
   };
 
   private handleKeyboard = (e: Event): void => {
