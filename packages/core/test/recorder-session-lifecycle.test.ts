@@ -122,12 +122,23 @@ describe('stop() — SAB clean path', () => {
 });
 
 describe('stop() — MC transport path', () => {
-  it('does NOT call finalizeSession on MC transport (sessionId is null; if-guard skips the block)', async () => {
-    // Spy before createRecorder because resolveTransport() is called synchronously in createRecorder
+  it('does NOT call finalizeSession on MC transport (worker EventStore handles stoppedAt)', async () => {
     const detectModule = await import('../src/transport/detect.js');
     vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
 
     const w = makeReadyWorker();
+    // Auto-dispatch mc-ready when mc-init is received.
+    const origPostMessage = w.postMessage;
+    w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
+      origPostMessage.call(w, msg, ...rest);
+      if ((msg as { type?: string })?.type === 'mc-init') {
+        // Fire mc-ready through the onmessage handler that waitForMCReady installed.
+        Promise.resolve().then(() => {
+          w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent);
+        });
+      }
+    });
+
     const recorder = await startRecorder(w);
 
     const idbModule = await import('../src/storage/idb.js');
@@ -136,6 +147,36 @@ describe('stop() — MC transport path', () => {
     await recorder.stop();
 
     expect(finalizeSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('start() — MC transport path', () => {
+  it('sends mc-init to worker with sessionId, startedAt, url, and two ArrayBuffers', async () => {
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    const w = makeReadyWorker();
+    const origPostMessage = w.postMessage;
+    w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
+      origPostMessage.call(w, msg, ...rest);
+      if ((msg as { type?: string })?.type === 'mc-init') {
+        Promise.resolve().then(() => {
+          w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent);
+        });
+      }
+    });
+
+    await startRecorder(w);
+
+    const mcInitCall = (w.postMessage as ReturnType<typeof vi.fn>).mock.calls.find(
+      (args: unknown[]) => (args[0] as { type?: string })?.type === 'mc-init',
+    );
+    expect(mcInitCall).toBeDefined();
+    const msg = (mcInitCall as unknown[])[0] as { type: string; sessionId: string; startedAt: number; url: string; buffers: ArrayBuffer[] };
+    expect(msg.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(typeof msg.startedAt).toBe('number');
+    expect(typeof msg.url).toBe('string');
+    expect(msg.buffers).toHaveLength(2);
   });
 });
 

@@ -5,7 +5,7 @@ import { createMCBuffer, type MCBuffer } from './transport/mc.js';
 import { spawnWorker, type WorkerStrategy, type SpawnResult } from './lifecycle/spawner.js';
 import { initiateStop } from './lifecycle/stop-protocol.js';
 import { createHeartbeatMonitor, type HeartbeatMonitor, type CrashReason } from './lifecycle/crash-recovery.js';
-import { createDispatcher, removeDispatcher, type Dispatcher } from './dispatcher.js';
+import { createDispatcher, createMCDispatcher, removeDispatcher, type Dispatcher } from './dispatcher.js';
 import {
   HEADER_BYTE_SIZE, SLOT_SIZE,
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
@@ -72,6 +72,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let slabHeader: Int32Array | null = null;
   let slabData: Uint8Array | null = null;
   let mcBuffer: MCBuffer | null = null;
+  let mcFlushTimer: ReturnType<typeof setInterval> | null = null;
   let heartbeatMonitor: HeartbeatMonitor | null = null;
   let startPromise: Promise<void> | null = null;
   let stopPromise: Promise<void> | null = null;
@@ -199,6 +200,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         throw err;
       }
 
+      sessionId = crypto.randomUUID();
+      startedAt = Date.now();
+      perfStartTs = performance.now();
+      recordingUrl = (typeof location !== 'undefined' ? location.href : '');
+
       if (transport === 'sab') {
         sab  = new SharedArrayBuffer(HEADER_BYTE_SIZE + cfg.eventQueue.capacity * SLOT_SIZE);
         sab2 = new SharedArrayBuffer(SLAB_HEADER_BYTE_SIZE + SLAB_CAPACITY);
@@ -220,10 +226,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           },
         );
 
-        sessionId = crypto.randomUUID();
-        startedAt = Date.now();
-        perfStartTs = performance.now();
-        recordingUrl = (typeof location !== 'undefined' ? location.href : '');
         worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId, startedAt, url: recordingUrl });
 
         heartbeatMonitor = createHeartbeatMonitor(header, {
@@ -233,18 +235,56 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         });
         heartbeatMonitor.start();
       } else {
+        // Pre-allocate two buffers for double-buffering; transfer them to the worker via mc-init.
+        const buf0 = new ArrayBuffer(cfg.mc.batchSizeBytes);
+        const buf1 = new ArrayBuffer(cfg.mc.batchSizeBytes);
+
         mcBuffer = createMCBuffer({
           batchSizeBytes: cfg.mc.batchSizeBytes,
+          buffers: [buf0, buf1],
           onFlush: (buf, byteLength, sendIdx) => {
-            worker.postMessage({ type: 'batch', buf, byteLength, sendIdx }, [buf]);
+            worker.postMessage({ type: 'mc-flush', buf, sendIdx }, [buf]);
           },
           onOverflow: () => {},
         });
+
+        // Wait for mc-ready before proceeding (worker creates EventStore + MCBuffer).
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            worker.terminate();
+            state = 'stopped';
+            reject(new RecorderError('worker-init-timeout', { recoverable: false }));
+          }, cfg.worker.readyTimeoutMs);
+
+          worker.onmessage = (event: MessageEvent) => {
+            if (event.data?.type === 'mc-ready') {
+              clearTimeout(timer);
+              resolve();
+            }
+          };
+
+          // Transfer buffers to worker — after this point buf0/buf1 are neutered in the main thread.
+          worker.postMessage(
+            { type: 'mc-init', buffers: [buf0, buf1], sessionId, startedAt, url: recordingUrl },
+            [buf0, buf1],
+          );
+        });
+
+        // Wire permanent mc-flush-ack handler.
         worker.onmessage = (event: MessageEvent) => {
-          if (event.data?.type === 'buffer-returned' && mcBuffer) {
+          if (event.data?.type === 'mc-flush-ack' && mcBuffer) {
             mcBuffer.returnBuffer(event.data.sendIdx as number, event.data.buf as ArrayBuffer);
           }
         };
+
+        // Create MC dispatcher — DOM events flow through this.
+        dispatcher = createMCDispatcher(mcBuffer, (event) => {
+          eventCountByType[event.type] = (eventCountByType[event.type] ?? 0) + 1;
+          eventCount++;
+        });
+
+        // Periodic flush to ensure events reach IDB even when batch stays below threshold.
+        mcFlushTimer = setInterval(() => mcBuffer?.flushTick(), 100);
       }
 
       // ── Recovery scan (runs on both SAB and MC paths) ────────────────────
@@ -359,18 +399,16 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
             } catch { /* best effort */ }
           }
         }
+      } else if (transport === 'message-channel' && spawnResult) {
+        if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
+        mcBuffer?.flushTick();
+        spawnResult.worker.postMessage({ type: 'stop' });
+        // Give worker a moment to flush and close IDB, then terminate.
+        await new Promise<void>(resolve => setTimeout(resolve, 50));
+        spawnResult.worker.terminate();
+        // EventStore.close() in the worker writes stoppedAt — recorder does not call finalizeSession.
       } else if (spawnResult) {
         spawnResult.worker.terminate();
-        if (sessionId !== null) {
-          try {
-            const db = await openDB();
-            try {
-              await finalizeSession(db, sessionId, Date.now());
-            } finally {
-              db.close();
-            }
-          } catch { /* best effort */ }
-        }
       }
       state = 'stopped';
       emit('stop');
@@ -388,6 +426,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
+    if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // prevents discarded events reaching localStorage on pagehide
     shadowBuffer?.dispose();
@@ -431,7 +470,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       return writeSlot(header, slots, data, cfg.eventQueue.capacity, slabHeader, slabData, cfg.eventQueue.onOverflow);
     }
     if (transport === 'message-channel' && mcBuffer !== null) {
-      mcBuffer.writeEvent(data);
+      mcBuffer.writeEvent(data.subarray(PAYLOAD_OFFSET));
       return true;
     }
     return false;
