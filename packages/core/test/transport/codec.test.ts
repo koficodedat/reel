@@ -11,6 +11,9 @@ import type {
   ClipboardEvent_, DragEvent_, CSSInsertEvent, CSSDeleteEvent, CSSReplaceEvent,
   SerializedNode,
 } from '../../src/recording/events.js';
+import type {
+  NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_,
+} from '../../src/recording/events.js';
 
 // Helper: encode → extract payload → decode
 function roundtrip(event: RecordingEvent): RecordingEvent {
@@ -117,14 +120,16 @@ describe('round-trip: char-data', () => {
 describe('round-trip: pointer', () => {
   it('encodes and decodes with retargeted: false', () => {
     const event: PointerEvent_ = {
-      type: 'pointer', kind: 'pointerdown', targetNodeId: 42, retargeted: false, ts: 10.0,
+      type: 'pointer', kind: 'pointerdown', targetNodeId: 42,
+      x: 100, y: 200, retargeted: false, ts: 10.0,
     };
     expect(roundtrip(event)).toEqual(event);
   });
 
   it('encodes and decodes with retargeted: true', () => {
     const event: PointerEvent_ = {
-      type: 'pointer', kind: 'pointermove', targetNodeId: 7, retargeted: true, ts: 11.0,
+      type: 'pointer', kind: 'pointermove', targetNodeId: 7,
+      x: -5, y: 999, retargeted: true, ts: 11.0,
     };
     expect(roundtrip(event)).toEqual(event);
   });
@@ -248,21 +253,21 @@ describe('round-trip: css-replace', () => {
 describe('encode: output length', () => {
   it('equals PAYLOAD_OFFSET + payloadLen for a fixed-size event (pointer)', () => {
     const event: PointerEvent_ = {
-      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 0,
+      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 0,
     };
     const encoded = encode(event);
     const payloadLen = frameView(encoded).getUint32(PAYLOAD_LEN_OFFSET, true);
     expect(encoded.byteLength).toBe(PAYLOAD_OFFSET + payloadLen);
-    // 10-byte frame + 10-byte common header + 5-byte specific = 25 bytes; payloadLen = 15
-    expect(encoded.byteLength).toBe(25);
-    expect(payloadLen).toBe(15);
+    // 10-byte frame + 10-byte common header + 5-byte specific + 4-byte x + 4-byte y = 33 bytes; payloadLen = 23
+    expect(encoded.byteLength).toBe(33);
+    expect(payloadLen).toBe(23);
   });
 });
 
 describe('encode: pointer flags byte', () => {
   it('FLAG_RETARGETED set when retargeted: true', () => {
     const event: PointerEvent_ = {
-      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: true, ts: 0,
+      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 0, y: 0, retargeted: true, ts: 0,
     };
     const encoded = encode(event);
     expect(frameView(encoded).getUint8(1) & FLAG_RETARGETED).toBe(FLAG_RETARGETED);
@@ -272,7 +277,7 @@ describe('encode: pointer flags byte', () => {
 
   it('flags byte is 0x00 when retargeted: false', () => {
     const event: PointerEvent_ = {
-      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 0,
+      type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 0,
     };
     const encoded = encode(event);
     expect(frameView(encoded).getUint8(1)).toBe(0x00);
@@ -427,5 +432,95 @@ describe('EVENT_TYPE constants', () => {
     expect(EVENT_TYPE.NODE_ADDED).toBe(0x10);
     expect(EVENT_TYPE.POINTER).toBe(0x20);
     expect(EVENT_TYPE.CSS_INSERT).toBe(0x30);
+  });
+});
+
+describe('round-trip: network-request', () => {
+  it('encodes and decodes with all optional fields present', () => {
+    const event: NetworkRequestEvent = {
+      type: 'network-request', method: 'POST',
+      url: 'https://api.example.com/v1/data',
+      status: 201, ts: 5000.5, durationMs: 123.4,
+      requestBodySize: 100, responseBodySize: 200,
+      requestBody: '{"key":"value"}',
+      responseBody: '{"id":1}',
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('encodes and decodes with no optional fields', () => {
+    const event: NetworkRequestEvent = {
+      type: 'network-request', method: 'GET',
+      url: 'https://example.com/api',
+      status: 0, ts: 1000.0, durationMs: 50.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+});
+
+describe('round-trip: console', () => {
+  it('encodes and decodes with zero args', () => {
+    const event: ConsoleEvent = {
+      type: 'console', level: 'log', args: [], ts: 2000.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('encodes and decodes with multiple args', () => {
+    const event: ConsoleEvent = {
+      type: 'console', level: 'error',
+      args: ['Something failed', '[Error: oops\n  at fn1 (a.js:1)]', '42'],
+      ts: 3000.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+});
+
+describe('round-trip: error_', () => {
+  it('encodes and decodes with all fields', () => {
+    const event: ErrorEvent_ = {
+      type: 'error', kind: 'onerror', message: 'Script error.',
+      source: 'https://cdn.example.com/bundle.js',
+      lineno: 42, colno: 7,
+      stack: 'Error: Script error.\n  at fn (bundle.js:42)',
+      ts: 4000.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('encodes and decodes unhandledrejection with no optional fields', () => {
+    const event: ErrorEvent_ = {
+      type: 'error', kind: 'unhandledrejection', message: 'Promise rejected',
+      ts: 4500.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+});
+
+describe('round-trip: custom', () => {
+  it('encodes and decodes with no data', () => {
+    const event: CustomEvent_ = {
+      type: 'custom', name: 'page-view', ts: 6000.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('encodes and decodes with an object as data', () => {
+    const event: CustomEvent_ = {
+      type: 'custom', name: 'checkout',
+      data: { items: 3, totalCents: 1999 },
+      ts: 7000.0,
+    };
+    expect(roundtrip(event)).toEqual(event);
+  });
+
+  it('encodes and decodes with circular data — circular references become "[Circular]"', () => {
+    const obj: Record<string, unknown> = { name: 'cycle' };
+    obj['self'] = obj;
+    const event: CustomEvent_ = { type: 'custom', name: 'test-circular', data: obj, ts: 8000.0 };
+    const decoded = roundtrip(event) as CustomEvent_;
+    expect(decoded.name).toBe('test-circular');
+    expect((decoded.data as Record<string, unknown>)['name']).toBe('cycle');
+    expect((decoded.data as Record<string, unknown>)['self']).toBe('[Circular]');
   });
 });

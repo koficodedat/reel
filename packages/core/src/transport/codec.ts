@@ -10,6 +10,10 @@ export const EVENT_TYPE = {
   SCROLL        : 0x24, RESIZE        : 0x25, VISIBILITY    : 0x26, SELECTION     : 0x27,
   NAVIGATION    : 0x28, CLIPBOARD     : 0x29, DRAG          : 0x2a,
   CSS_INSERT    : 0x30, CSS_DELETE    : 0x31, CSS_REPLACE   : 0x32,
+  NETWORK_REQUEST : 0x40,
+  CONSOLE         : 0x41,
+  ERROR_          : 0x42,
+  CUSTOM          : 0x43,
 } as const;
 
 const ENC = new TextEncoder();
@@ -298,6 +302,8 @@ export function encode(event: RecordingEvent): Uint8Array {
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
       w.u8(POINTER_KIND_IDX[event.kind] ?? 0);
       w.u32(event.targetNodeId);
+      w.i32(event.x);
+      w.i32(event.y);
       break;
     }
     case 'keyboard': {
@@ -393,6 +399,76 @@ export function encode(event: RecordingEvent): Uint8Array {
       w.utf8(event.text, 4); // u32 length: replaced stylesheet can exceed 64 KB
       break;
     }
+    case 'network-request': {
+      eventTypeId = EVENT_TYPE.NETWORK_REQUEST;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.utf8(event.method, 1);
+      w.utf8(event.url, 2);
+      w.u16(event.status);
+      w.f64(event.durationMs);
+      const bodyFlags =
+        (event.requestBodySize !== undefined  ? 0x01 : 0) |
+        (event.responseBodySize !== undefined ? 0x02 : 0) |
+        (event.requestBody !== undefined      ? 0x04 : 0) |
+        (event.responseBody !== undefined     ? 0x08 : 0);
+      w.u8(bodyFlags);
+      if (event.requestBodySize  !== undefined) w.u32(event.requestBodySize);
+      if (event.responseBodySize !== undefined) w.u32(event.responseBodySize);
+      if (event.requestBody  !== undefined) w.utf8(event.requestBody,  4);
+      if (event.responseBody !== undefined) w.utf8(event.responseBody, 4);
+      break;
+    }
+    case 'console': {
+      eventTypeId = EVENT_TYPE.CONSOLE;
+      const LEVEL_IDX: Record<string, number> = { log: 0, warn: 1, error: 2, info: 3, debug: 4 };
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(LEVEL_IDX[event.level] ?? 0);
+      w.u8(event.args.length);
+      for (const arg of event.args) w.utf8(arg, 4);
+      break;
+    }
+    case 'error': {
+      eventTypeId = EVENT_TYPE.ERROR_;
+      const KIND_IDX: Record<string, number> = { onerror: 0, unhandledrejection: 1 };
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u8(KIND_IDX[event.kind] ?? 0);
+      w.utf8(event.message, 2);
+      const fieldFlags =
+        (event.source  !== undefined ? 0x01 : 0) |
+        (event.lineno  !== undefined ? 0x02 : 0) |
+        (event.colno   !== undefined ? 0x04 : 0) |
+        (event.stack   !== undefined ? 0x08 : 0);
+      w.u8(fieldFlags);
+      if (event.source  !== undefined) w.utf8(event.source, 2);
+      if (event.lineno  !== undefined) w.u32(event.lineno);
+      if (event.colno   !== undefined) w.u32(event.colno);
+      if (event.stack   !== undefined) w.utf8(event.stack, 4);
+      break;
+    }
+    case 'custom': {
+      eventTypeId = EVENT_TYPE.CUSTOM;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.utf8(event.name, 2);
+      if (event.data !== undefined) {
+        w.u8(1);
+        const seen = new WeakSet<object>();
+        const jsonStr = JSON.stringify(event.data, function(_key, val) {
+          if (val !== null && (typeof val === 'object' || typeof val === 'function')) {
+            if (seen.has(val)) return '[Circular]';
+            seen.add(val);
+          }
+          return val;
+        }) ?? 'null';
+        w.utf8(jsonStr, 4);
+      } else {
+        w.u8(0);
+      }
+      break;
+    }
+    default: {
+      const _: never = event;
+      throw new RangeError(`unknown event type: ${(event as RecordingEvent & { type: string }).type}`);
+    }
   }
 
   const payloadLen = w.pos - PAYLOAD_OFFSET;
@@ -465,10 +541,11 @@ function decodeFromReader(r: Reader): RecordingEvent {
     case EVENT_TYPE.POINTER: {
       const KINDS = ['pointerdown', 'pointermove', 'pointerup'] as const;
       const kind = KINDS[r.u8()] ?? 'pointerdown';
-      return {
-        type: 'pointer', kind, targetNodeId: r.u32(),
-        retargeted: (flags & FLAG_RETARGETED) !== 0, ts: tsRaw,
-      };
+      const targetNodeId = r.u32();
+      const x = r.i32();
+      const y = r.i32();
+      return { type: 'pointer', kind, targetNodeId, x, y,
+               retargeted: (flags & FLAG_RETARGETED) !== 0, ts: tsRaw };
     }
     case EVENT_TYPE.KEYBOARD: {
       const KINDS = ['keydown', 'keyup'] as const;
@@ -520,6 +597,48 @@ function decodeFromReader(r: Reader): RecordingEvent {
     }
     case EVENT_TYPE.CSS_REPLACE: {
       return { type: 'css-replace', sheetId: r.u32(), text: r.utf8(r.u32()), ts: tsRaw };
+    }
+    case EVENT_TYPE.NETWORK_REQUEST: {
+      const method = r.utf8(r.u8());
+      const url = r.utf8(r.u16());
+      const status = r.u16();
+      const durationMs = r.f64();
+      const bodyFlags = r.u8();
+      const requestBodySize  = (bodyFlags & 0x01) ? r.u32() : undefined;
+      const responseBodySize = (bodyFlags & 0x02) ? r.u32() : undefined;
+      const requestBody      = (bodyFlags & 0x04) ? r.utf8(r.u32()) : undefined;
+      const responseBody     = (bodyFlags & 0x08) ? r.utf8(r.u32()) : undefined;
+      return { type: 'network-request', method, url, status, ts: tsRaw, durationMs,
+               requestBodySize, responseBodySize, requestBody, responseBody };
+    }
+    case EVENT_TYPE.CONSOLE: {
+      const LEVELS = ['log', 'warn', 'error', 'info', 'debug'] as const;
+      const level = LEVELS[r.u8()] ?? 'log';
+      const argCount = r.u8();
+      const args: string[] = [];
+      for (let i = 0; i < argCount; i++) args.push(r.utf8(r.u32()));
+      return { type: 'console', level, args, ts: tsRaw };
+    }
+    case EVENT_TYPE.ERROR_: {
+      const KINDS = ['onerror', 'unhandledrejection'] as const;
+      const kind = KINDS[r.u8()] ?? 'onerror';
+      const message = r.utf8(r.u16());
+      const fieldFlags = r.u8();
+      const source = (fieldFlags & 0x01) ? r.utf8(r.u16()) : undefined;
+      const lineno = (fieldFlags & 0x02) ? r.u32() : undefined;
+      const colno  = (fieldFlags & 0x04) ? r.u32() : undefined;
+      const stack  = (fieldFlags & 0x08) ? r.utf8(r.u32()) : undefined;
+      return { type: 'error', kind, message, source, lineno, colno, stack, ts: tsRaw };
+    }
+    case EVENT_TYPE.CUSTOM: {
+      const name = r.utf8(r.u16());
+      const hasData = r.u8();
+      let data: unknown = undefined;
+      if (hasData === 1) {
+        const jsonStr = r.utf8(r.u32());
+        try { data = JSON.parse(jsonStr); } catch { data = undefined; }
+      }
+      return { type: 'custom', name, data, ts: tsRaw };
     }
     default:
       throw new RangeError(

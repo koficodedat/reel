@@ -24,7 +24,7 @@ function makeSlab() {
 }
 
 const pointer: PointerEvent_ = {
-  type: 'pointer', kind: 'pointerdown', targetNodeId: 42, retargeted: false, ts: 100,
+  type: 'pointer', kind: 'pointerdown', targetNodeId: 42, x: 0, y: 0, retargeted: false, ts: 100,
 };
 
 describe('createDispatcher: record() writes to SAB', () => {
@@ -56,7 +56,7 @@ describe('createDispatcher: record() writes to SAB', () => {
     const { header, slots } = makeSAB();
     const { slabHeader, slabData } = makeSlab();
     const d = createDispatcher(header, slots, CAPACITY, slabHeader, slabData, 'drop-newest');
-    const second: PointerEvent_ = { type: 'pointer', kind: 'pointerup', targetNodeId: 99, retargeted: true, ts: 200 };
+    const second: PointerEvent_ = { type: 'pointer', kind: 'pointerup', targetNodeId: 99, x: 0, y: 0, retargeted: true, ts: 200 };
     d.record(pointer);
     d.record(second);
 
