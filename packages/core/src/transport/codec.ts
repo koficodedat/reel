@@ -14,6 +14,7 @@ export const EVENT_TYPE = {
   CONSOLE         : 0x41,
   ERROR_          : 0x42,
   CUSTOM          : 0x43,
+  SHADOW_ROOT     : 0x50,
 } as const;
 
 const ENC = new TextEncoder();
@@ -467,6 +468,13 @@ export function encode(event: RecordingEvent): Uint8Array {
       }
       break;
     }
+    case 'shadow-root': {
+      eventTypeId = EVENT_TYPE.SHADOW_ROOT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.hostId);
+      encodeNode(w, event.shadowRoot);
+      break;
+    }
     default: {
       const _: never = event;
       throw new RangeError(`unknown event type: ${(event as RecordingEvent & { type: string }).type}`);
@@ -639,6 +647,11 @@ function decodeFromReader(r: Reader): RecordingEvent {
         try { data = JSON.parse(jsonStr); } catch { data = undefined; }
       }
       return { type: 'custom', name, data, ts: tsRaw };
+    }
+    case EVENT_TYPE.SHADOW_ROOT: {
+      const hostId = r.u32();
+      const shadowRoot = decodeNode(r);
+      return { type: 'shadow-root', hostId, shadowRoot, ts: tsRaw };
     }
     default:
       throw new RangeError(

@@ -56,6 +56,13 @@ export type CustomEvent_ = {
   ts: number;
 };
 
+export type ShadowRootEvent = {
+  type: 'shadow-root';
+  hostId: number;             // nodeId of the host element
+  shadowRoot: SerializedNode; // serialized shadow subtree (nodeType: 11 container)
+  ts: number;
+};
+
 export type FullSnapshotEvent = {
   type: 'full-snapshot';
   node: SerializedNode;
@@ -79,7 +86,8 @@ export type RecordingEvent =
   | PointerEvent_ | KeyboardEvent_ | InputEvent_ | FocusEvent_ | ScrollEvent_
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
   | ClipboardEvent_ | DragEvent_ | CSSInsertEvent | CSSDeleteEvent | CSSReplaceEvent
-  | NetworkRequestEvent | ConsoleEvent | ErrorEvent_ | CustomEvent_;
+  | NetworkRequestEvent | ConsoleEvent | ErrorEvent_ | CustomEvent_
+  | ShadowRootEvent;
 
 export interface FormState {
   liveValue?: string;
@@ -88,7 +96,7 @@ export interface FormState {
 }
 
 export interface SerializedNode {
-  nodeType: number;                        // Node.ELEMENT_NODE (1) or Node.TEXT_NODE (3)
+  nodeType: number;                        // Node.ELEMENT_NODE (1), Node.TEXT_NODE (3), or 11 (shadow root container)
   tagName?: string;                        // element nodes only; lowercase
   attributes?: Record<string, string>;     // element nodes only; post-sanitization
   childNodes?: SerializedNode[];           // element nodes only
@@ -96,4 +104,6 @@ export interface SerializedNode {
   nodeId: number;                          // always present; assigned by nodeRegistry
   blocked?: true;                          // node replaced by a placeholder (blockSelectors privacy mask OR script/noscript security replacement)
   formState?: FormState;                   // input/textarea/select elements only
+  shadowRoot?: SerializedNode;             // present only on elements with open shadow roots; nodeType: 11 container
+  adoptedSheets?: string[];                // CSS text of adopted stylesheets; only on nodeType 11 nodes
 }
