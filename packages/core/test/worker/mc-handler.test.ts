@@ -30,7 +30,7 @@ describe('createMCHandler — mc-init message', () => {
 
     const buf0 = new ArrayBuffer(65536);
     const buf1 = new ArrayBuffer(65536);
-    await handler({ data: { type: 'mc-init', buffers: [buf0, buf1] } } as MessageEvent);
+    await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent);
 
     expect(postMessage).toHaveBeenCalledWith({ type: 'mc-ready' });
   });
@@ -53,7 +53,7 @@ describe('createMCHandler — onFlush callback', () => {
 
     const buf0 = new ArrayBuffer(65536);
     const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1] } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
 
     // Write an event and flush
     mcBuffer.writeEvent(new Uint8Array([0x01, 0x02, 0x03]));
@@ -72,7 +72,7 @@ describe('createMCHandler — onFlush callback', () => {
 
     const buf0 = new ArrayBuffer(65536);
     const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1] } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
 
     mcBuffer.writeEvent(new Uint8Array([0xAA, 0xBB]));
     mcBuffer.flushTick();
@@ -96,7 +96,7 @@ describe('createMCHandler — mc-flush-ack message', () => {
 
     const buf0 = new ArrayBuffer(65536);
     const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1] } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
 
     const returnBufferSpy = vi.spyOn(mcBuffer, 'returnBuffer');
 
@@ -124,7 +124,7 @@ describe('createMCHandler — stop message', () => {
 
     const buf0 = new ArrayBuffer(65536);
     const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1] } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
 
     const flushTickSpy = vi.spyOn(mcBuffer, 'flushTick');
 

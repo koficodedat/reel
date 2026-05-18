@@ -19,7 +19,13 @@ interface InitMessage {
   url:       string;
 }
 
-type MCInitMessage = { type: 'mc-init'; buffers: [ArrayBuffer, ArrayBuffer] };
+type MCInitMessage = {
+  type: 'mc-init';
+  buffers: [ArrayBuffer, ArrayBuffer];
+  sessionId: string;
+  startedAt: number;
+  url: string;
+};
 
 export function createProcessSlot(
   store: Pick<EventStore, 'append'>,
@@ -55,11 +61,13 @@ export function createMCHandler(
   let mcBuffer: MCBuffer | null = null;
 
   return async (msg: MessageEvent): Promise<{ mcBuffer: MCBuffer } | undefined> => {
-    const data = msg.data as { type: string; buffers?: [ArrayBuffer, ArrayBuffer]; sendIdx?: number; buf?: ArrayBuffer };
+    type MCFlushAckMessage = { type: 'mc-flush-ack'; sendIdx: number; buf: ArrayBuffer };
+    const data = msg.data as MCInitMessage | MCFlushAckMessage | { type: string };
     if (!data) return undefined;
 
     if (data.type === 'mc-init') {
-      const [buf0, buf1] = data.buffers!;
+      const initMsg = data as MCInitMessage;
+      const [buf0, buf1] = initMsg.buffers;
       mcBuffer = createMCBuffer({
         batchSizeBytes: 65536,
         buffers: [buf0, buf1],
@@ -76,7 +84,10 @@ export function createMCHandler(
     }
 
     if (data.type === 'mc-flush-ack') {
-      mcBuffer?.returnBuffer(data.sendIdx!, data.buf!);
+      const ack = data as MCFlushAckMessage;
+      if (mcBuffer && ack.sendIdx !== undefined && ack.buf !== undefined) {
+        mcBuffer.returnBuffer(ack.sendIdx, ack.buf);
+      }
       return undefined;
     }
 
@@ -96,7 +107,20 @@ declare var WorkerGlobalScope: { new(): object; prototype: object } | undefined;
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   postMessage({ type: 'ready' });
 
-  self.onmessage = async (event: MessageEvent<InitMessage>) => {
+  self.onmessage = async (event: MessageEvent<InitMessage | MCInitMessage>) => {
+    if (event.data.type === 'mc-init') {
+      const { sessionId, startedAt, url } = event.data;
+      const db = await openDB().catch(() => null);
+      const store = new EventStore(db, { sessionId, startedAt, url });
+      const mcHandler = createMCHandler(
+        store,
+        (msg, transfer) => postMessage(msg, { transfer: transfer ?? [] }),
+      );
+      self.onmessage = mcHandler;
+      await mcHandler(event);
+      return;
+    }
+
     if (event.data.type !== 'init') return;
 
     const { sab, sab2, capacity, sessionId, startedAt, url } = event.data;
