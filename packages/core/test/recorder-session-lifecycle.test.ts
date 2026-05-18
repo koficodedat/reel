@@ -122,20 +122,18 @@ describe('stop() — SAB clean path', () => {
 });
 
 describe('stop() — MC transport path', () => {
-  it('does NOT call finalizeSession on MC transport (worker EventStore handles stoppedAt)', async () => {
+  it('does NOT call finalizeSession on MC transport (worker EventStore.close writes stoppedAt)', async () => {
     const detectModule = await import('../src/transport/detect.js');
     vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
 
     const w = makeReadyWorker();
-    // Auto-dispatch mc-ready when mc-init is received.
-    const origPostMessage = w.postMessage;
-    w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
-      origPostMessage.call(w, msg, ...rest);
-      if ((msg as { type?: string })?.type === 'mc-init') {
-        // Fire mc-ready through the onmessage handler that waitForMCReady installed.
-        Promise.resolve().then(() => {
-          w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent);
-        });
+    w.postMessage = vi.fn((msg: unknown) => {
+      const m = msg as { type?: string };
+      if (m?.type === 'mc-init') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+      if (m?.type === 'stop') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent));
       }
     });
 
@@ -151,18 +149,18 @@ describe('stop() — MC transport path', () => {
 });
 
 describe('start() — MC transport path', () => {
-  it('sends mc-init to worker with sessionId, startedAt, url, and two ArrayBuffers', async () => {
+  it('sends mc-init to worker with sessionId, startedAt, url (no buffers)', async () => {
     const detectModule = await import('../src/transport/detect.js');
     vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
 
     const w = makeReadyWorker();
-    const origPostMessage = w.postMessage;
-    w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
-      origPostMessage.call(w, msg, ...rest);
-      if ((msg as { type?: string })?.type === 'mc-init') {
-        Promise.resolve().then(() => {
-          w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent);
-        });
+    w.postMessage = vi.fn((msg: unknown) => {
+      const m = msg as { type?: string };
+      if (m?.type === 'mc-init') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+      if (m?.type === 'stop') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent));
       }
     });
 
@@ -172,11 +170,11 @@ describe('start() — MC transport path', () => {
       (args: unknown[]) => (args[0] as { type?: string })?.type === 'mc-init',
     );
     expect(mcInitCall).toBeDefined();
-    const msg = (mcInitCall as unknown[])[0] as { type: string; sessionId: string; startedAt: number; url: string; buffers: ArrayBuffer[] };
+    const msg = (mcInitCall as unknown[])[0] as { type: string; sessionId: string; startedAt: number; url: string; buffers?: unknown };
     expect(msg.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(typeof msg.startedAt).toBe('number');
     expect(typeof msg.url).toBe('string');
-    expect(msg.buffers).toHaveLength(2);
+    expect(msg.buffers).toBeUndefined(); // main thread keeps buffers — no transfer at init
   });
 });
 

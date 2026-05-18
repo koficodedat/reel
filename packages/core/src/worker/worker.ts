@@ -4,8 +4,6 @@ import { readLoop } from './read-loop.js';
 import { decode } from '../transport/codec.js';
 import { openDB } from '../storage/idb.js';
 import { EventStore } from './event-store.js';
-import { createMCBuffer } from '../transport/mc.js';
-import type { MCBuffer } from '../transport/mc.js';
 import type { RecordingEvent } from '../recording/events.js';
 import type { SlotProcessor } from './read-loop.js';
 
@@ -21,7 +19,6 @@ interface InitMessage {
 
 type MCInitMessage = {
   type: 'mc-init';
-  buffers: [ArrayBuffer, ArrayBuffer];
   sessionId: string;
   startedAt: number;
   url: string;
@@ -52,52 +49,34 @@ export function createFlushHandler(
   };
 }
 
+type MCFlushMessage = { type: 'mc-flush'; buf: ArrayBuffer; byteLength: number; sendIdx: number };
+
 // Exported for testability — creates a message handler for the MC transport path.
-// The handler returns { mcBuffer } after mc-init so tests can interact with the MCBuffer.
 export function createMCHandler(
   store: Pick<EventStore, 'appendRaw' | 'close'>,
   post: (msg: object, transfer?: ArrayBuffer[]) => void,
-): (msg: MessageEvent) => Promise<{ mcBuffer: MCBuffer } | undefined> {
-  let mcBuffer: MCBuffer | null = null;
-
-  return async (msg: MessageEvent): Promise<{ mcBuffer: MCBuffer } | undefined> => {
-    type MCFlushAckMessage = { type: 'mc-flush-ack'; sendIdx: number; buf: ArrayBuffer };
-    const data = msg.data as MCInitMessage | MCFlushAckMessage | { type: string };
-    if (!data) return undefined;
+): (msg: MessageEvent) => Promise<void> {
+  return async (msg: MessageEvent): Promise<void> => {
+    const data = msg.data as MCInitMessage | MCFlushMessage | { type: string };
+    if (!data) return;
 
     if (data.type === 'mc-init') {
-      const initMsg = data as MCInitMessage;
-      const [buf0, buf1] = initMsg.buffers;
-      mcBuffer = createMCBuffer({
-        batchSizeBytes: 65536,
-        buffers: [buf0, buf1],
-        onFlush(buf: ArrayBuffer, byteLength: number, sendIdx: number) {
-          store.appendRaw(new Uint8Array(buf, 0, byteLength));
-          post({ type: 'mc-flush', buf, sendIdx }, [buf]);
-        },
-        onOverflow() {
-          // no-op — MCBuffer silently drops on overflow
-        },
-      });
       post({ type: 'mc-ready' });
-      return { mcBuffer };
+      return;
     }
 
-    if (data.type === 'mc-flush-ack') {
-      const ack = data as MCFlushAckMessage;
-      if (mcBuffer && ack.sendIdx !== undefined && ack.buf !== undefined) {
-        mcBuffer.returnBuffer(ack.sendIdx, ack.buf);
-      }
-      return undefined;
+    if (data.type === 'mc-flush') {
+      const { buf, byteLength, sendIdx } = data as MCFlushMessage;
+      store.appendRaw(new Uint8Array(buf, 0, byteLength));
+      post({ type: 'mc-flush-ack', sendIdx, buf }, [buf]);
+      return;
     }
 
     if (data.type === 'stop') {
-      mcBuffer?.flushTick();
       await store.close();
-      return undefined;
+      post({ type: 'worker-stopped' });
+      return;
     }
-
-    return undefined;
   };
 }
 

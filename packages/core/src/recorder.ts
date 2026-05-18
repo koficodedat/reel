@@ -235,20 +235,17 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         });
         heartbeatMonitor.start();
       } else {
-        // Pre-allocate two buffers for double-buffering; transfer them to the worker via mc-init.
-        const buf0 = new ArrayBuffer(cfg.mc.batchSizeBytes);
-        const buf1 = new ArrayBuffer(cfg.mc.batchSizeBytes);
-
+        // Main thread owns MCBuffer and keeps both buffers.
+        // onFlush transfers the filled buffer to the worker; worker returns it via mc-flush-ack.
         mcBuffer = createMCBuffer({
           batchSizeBytes: cfg.mc.batchSizeBytes,
-          buffers: [buf0, buf1],
           onFlush: (buf, byteLength, sendIdx) => {
-            worker.postMessage({ type: 'mc-flush', buf, sendIdx }, [buf]);
+            worker.postMessage({ type: 'mc-flush', buf, byteLength, sendIdx }, [buf]);
           },
           onOverflow: () => {},
         });
 
-        // Wait for mc-ready before proceeding (worker creates EventStore + MCBuffer).
+        // Wait for mc-ready before proceeding (worker creates EventStore).
         await new Promise<void>((resolve, reject) => {
           const timer = setTimeout(() => {
             worker.terminate();
@@ -263,17 +260,15 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
             }
           };
 
-          // Transfer buffers to worker — after this point buf0/buf1 are neutered in the main thread.
-          worker.postMessage(
-            { type: 'mc-init', buffers: [buf0, buf1], sessionId, startedAt, url: recordingUrl },
-            [buf0, buf1],
-          );
+          // Session metadata only — main thread keeps MCBuffer buffers; no transfer at init.
+          worker.postMessage({ type: 'mc-init', sessionId, startedAt, url: recordingUrl });
         });
 
-        // Wire permanent mc-flush-ack handler.
+        // Wire permanent mc-flush-ack handler: worker returns the filled buffer back.
         worker.onmessage = (event: MessageEvent) => {
-          if (event.data?.type === 'mc-flush-ack' && mcBuffer) {
-            mcBuffer.returnBuffer(event.data.sendIdx as number, event.data.buf as ArrayBuffer);
+          const d = event.data as { type?: string; sendIdx?: number; buf?: ArrayBuffer };
+          if (d?.type === 'mc-flush-ack' && mcBuffer && d.sendIdx !== undefined && d.buf !== undefined) {
+            mcBuffer.returnBuffer(d.sendIdx, d.buf);
           }
         };
 
@@ -402,10 +397,21 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       } else if (transport === 'message-channel' && spawnResult) {
         if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
         mcBuffer?.flushTick();
-        spawnResult.worker.postMessage({ type: 'stop' });
-        // Give worker a moment to flush and close IDB, then terminate.
-        await new Promise<void>(resolve => setTimeout(resolve, 50));
-        spawnResult.worker.terminate();
+        const mcWorker = spawnResult.worker;
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, cfg.worker.stopTimeoutMs);
+          const prev = mcWorker.onmessage;
+          mcWorker.onmessage = (event: MessageEvent) => {
+            if (event.data?.type === 'worker-stopped') {
+              clearTimeout(timer);
+              resolve();
+            } else {
+              prev?.call(mcWorker, event);
+            }
+          };
+          mcWorker.postMessage({ type: 'stop' });
+        });
+        mcWorker.terminate();
         // EventStore.close() in the worker writes stoppedAt — recorder does not call finalizeSession.
       } else if (spawnResult) {
         spawnResult.worker.terminate();

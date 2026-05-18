@@ -1,145 +1,80 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createMCHandler } from '../../src/worker/worker.js';
-import type { MCBuffer } from '../../src/transport/mc.js';
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function mockStore() {
   return {
     appendRaw: vi.fn(),
-    flush: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   };
 }
 
-function mockPostMessage() {
-  return vi.fn();
-}
-
-// ---------------------------------------------------------------------------
-// createMCHandler
-// ---------------------------------------------------------------------------
-
-describe('createMCHandler — mc-init message', () => {
-  it('posts mc-ready after receiving mc-init', async () => {
-    const postMessage = mockPostMessage();
+describe('createMCHandler — mc-init', () => {
+  it('posts mc-ready when mc-init received', async () => {
+    const post = vi.fn();
     const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
+    const handler = createMCHandler(store, post);
 
-    const buf0 = new ArrayBuffer(65536);
-    const buf1 = new ArrayBuffer(65536);
-    await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent);
+    await handler({ data: { type: 'mc-init', sessionId: 'test', startedAt: 0, url: '' } } as MessageEvent);
 
-    expect(postMessage).toHaveBeenCalledWith({ type: 'mc-ready' });
-  });
-
-  it('ignores non mc-init messages', async () => {
-    const postMessage = mockPostMessage();
-    const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
-
-    await handler({ data: { type: 'something-else' } } as MessageEvent);
-    expect(postMessage).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith({ type: 'mc-ready' });
   });
 });
 
-describe('createMCHandler — onFlush callback', () => {
-  it('calls store.appendRaw with the correct bytes when flush fires', async () => {
-    const postMessage = mockPostMessage();
+describe('createMCHandler — mc-flush', () => {
+  it('calls store.appendRaw with correct slice and posts mc-flush-ack with buffer', async () => {
+    const post = vi.fn();
     const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
+    const handler = createMCHandler(store, post);
 
-    const buf0 = new ArrayBuffer(65536);
-    const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const buf = new ArrayBuffer(16);
+    new Uint8Array(buf).set([0x01, 0x02, 0x03]);
 
-    // Write an event and flush
-    mcBuffer.writeEvent(new Uint8Array([0x01, 0x02, 0x03]));
-    mcBuffer.flushTick();
+    await handler({ data: { type: 'mc-flush', buf, byteLength: 3, sendIdx: 0 } } as MessageEvent);
 
     expect(store.appendRaw).toHaveBeenCalledOnce();
     const [rawArg] = store.appendRaw.mock.calls[0]! as [Uint8Array];
-    // 4-byte length prefix + 3 data bytes = 7 bytes total
-    expect(rawArg.byteLength).toBe(7);
+    expect(rawArg.byteLength).toBe(3);
+    expect(rawArg[0]).toBe(0x01);
+
+    expect(post).toHaveBeenCalledWith({ type: 'mc-flush-ack', sendIdx: 0, buf }, [buf]);
   });
 
-  it('posts mc-flush message with buf and sendIdx when flush fires', async () => {
-    const postMessage = mockPostMessage();
+  it('transfers the buffer back in the transfer list', async () => {
+    const post = vi.fn();
     const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
+    const handler = createMCHandler(store, post);
 
-    const buf0 = new ArrayBuffer(65536);
-    const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
+    const buf = new ArrayBuffer(8);
+    await handler({ data: { type: 'mc-flush', buf, byteLength: 8, sendIdx: 1 } } as MessageEvent);
 
-    mcBuffer.writeEvent(new Uint8Array([0xAA, 0xBB]));
-    mcBuffer.flushTick();
-
-    // First postMessage was mc-ready; second is mc-flush
-    expect(postMessage).toHaveBeenCalledTimes(2);
-    const flushCall = postMessage.mock.calls[1]!;
-    const [msg, transferList] = flushCall as [{ type: string; buf: ArrayBuffer; sendIdx: number }, ArrayBuffer[]];
-    expect(msg.type).toBe('mc-flush');
-    expect(typeof msg.sendIdx).toBe('number');
-    expect(msg.buf).toBeInstanceOf(ArrayBuffer);
-    expect(transferList).toContain(msg.buf);
+    const [, transferList] = post.mock.calls[0]! as [unknown, ArrayBuffer[]];
+    expect(transferList).toContain(buf);
   });
 });
 
-describe('createMCHandler — mc-flush-ack message', () => {
-  it('calls mcBuffer.returnBuffer with sendIdx and buf from ack message', async () => {
-    const postMessage = mockPostMessage();
+describe('createMCHandler — stop', () => {
+  it('calls store.close and posts worker-stopped', async () => {
+    const post = vi.fn();
     const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
-
-    const buf0 = new ArrayBuffer(65536);
-    const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
-
-    const returnBufferSpy = vi.spyOn(mcBuffer, 'returnBuffer');
-
-    // Write + flush so one buffer is in-flight (sendIdx=0)
-    mcBuffer.writeEvent(new Uint8Array([0x01]));
-    mcBuffer.flushTick();
-
-    // Grab what was sent
-    const flushMsg = postMessage.mock.calls[1]![0] as { type: string; buf: ArrayBuffer; sendIdx: number };
-
-    // Simulate main thread ack
-    await handler({
-      data: { type: 'mc-flush-ack', sendIdx: flushMsg.sendIdx, buf: flushMsg.buf },
-    } as MessageEvent);
-
-    expect(returnBufferSpy).toHaveBeenCalledWith(flushMsg.sendIdx, flushMsg.buf);
-  });
-});
-
-describe('createMCHandler — stop message', () => {
-  it('calls mcBuffer.flushTick before finalizing when stop arrives after mc-init', async () => {
-    const postMessage = mockPostMessage();
-    const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
-
-    const buf0 = new ArrayBuffer(65536);
-    const buf1 = new ArrayBuffer(65536);
-    const { mcBuffer } = await handler({ data: { type: 'mc-init', buffers: [buf0, buf1], sessionId: 'test-session', startedAt: 0, url: 'http://localhost' } } as MessageEvent) as { mcBuffer: MCBuffer };
-
-    const flushTickSpy = vi.spyOn(mcBuffer, 'flushTick');
+    const handler = createMCHandler(store, post);
 
     await handler({ data: { type: 'stop' } } as MessageEvent);
 
-    expect(flushTickSpy).toHaveBeenCalledOnce();
     expect(store.close).toHaveBeenCalledOnce();
+    expect(post).toHaveBeenCalledWith({ type: 'worker-stopped' });
   });
 
-  it('stop without prior mc-init does not throw', async () => {
-    const postMessage = mockPostMessage();
-    const store = mockStore();
-    const handler = createMCHandler(store, postMessage);
+  it('store.close called before worker-stopped post', async () => {
+    const callOrder: string[] = [];
+    const post = vi.fn(() => callOrder.push('post'));
+    const store = {
+      appendRaw: vi.fn(),
+      close: vi.fn(async () => { callOrder.push('close'); }),
+    };
+    const handler = createMCHandler(store, post);
 
-    await expect(handler({ data: { type: 'stop' } } as MessageEvent)).resolves.not.toThrow();
-    expect(store.close).toHaveBeenCalledOnce();
+    await handler({ data: { type: 'stop' } } as MessageEvent);
+
+    expect(callOrder).toEqual(['close', 'post']);
   });
 });
