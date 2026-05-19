@@ -79,8 +79,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   // Resolves to null if openDB() fails (storage unavailable).
   const _dbPromise: Promise<IDBDatabase | null> = openDB().catch(() => null);
   const _uploadController = new AbortController();
-  const uploading = new Set<string>();        // manual uploadSession() calls in-flight
-  const autoUploading = new Set<string>();    // background auto-uploads triggered by stop()
+  const uploading = new Set<string>();        // all in-flight uploads (manual + auto)
 
   const transport = resolveTransport();
 
@@ -240,14 +239,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       startedAt = Date.now();
       perfStartTs = performance.now();
       recordingUrl = (typeof location !== 'undefined' ? location.href : '');
-
-      // Write session header to IDB at start time so the session is always findable,
-      // even when the worker is mocked or unavailable.
-      void _dbPromise.then(db => {
-        if (db !== null) {
-          upsertSession(db, { sessionId: sessionId!, startedAt: startedAt!, url: recordingUrl! }).catch(() => {});
-        }
-      });
 
       if (transport === 'sab') {
         sab  = new SharedArrayBuffer(HEADER_BYTE_SIZE + cfg.eventQueue.capacity * SLOT_SIZE);
@@ -487,7 +478,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         capturedStartedAt !== null &&
         capturedUrl !== null
       ) {
-        autoUploading.add(capturedSessionId);
+        uploading.add(capturedSessionId);
         void (async () => {
           try {
             let data: Uint8Array;
@@ -525,7 +516,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
               }
             }
           } finally {
-            autoUploading.delete(capturedSessionId);
+            uploading.delete(capturedSessionId);
           }
         })();
       }
@@ -669,18 +660,14 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (db === null) throw new ReelError('storage-unavailable');
     const session = await getSession(db, sessionId);
     if (!session) throw new ReelError('session-not-found');
-    // Use the IDB stoppedAt if available; fall back to the recorder's own stoppedAt when
-    // uploading this recorder's own session (worker may not have persisted stoppedAt to IDB yet).
-    const isOwnSession = sessionId === getStats().sessionId;
-    const effectiveStoppedAt = session.stoppedAt ?? (isOwnSession ? stoppedAt ?? undefined : undefined);
-    if (effectiveStoppedAt === undefined) throw new ReelError('session-not-stopped');
+    if (session.stoppedAt === undefined) throw new ReelError('session-not-stopped');
     if (uploading.has(sessionId)) throw new UploadError('upload-in-progress');
 
     uploading.add(sessionId);
     try {
       const chunks = await readSessionChunks(db, sessionId);
       const data = assembleReelFile(
-        { sessionId, startedAt: session.startedAt, stoppedAt: effectiveStoppedAt, url: session.url || 'unknown' },
+        { sessionId, startedAt: session.startedAt, stoppedAt: session.stoppedAt, url: session.url },
         chunks,
       );
       const result = await uploadReelFile(cfg.uploadUrl, data);

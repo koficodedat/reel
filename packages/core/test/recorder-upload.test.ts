@@ -285,9 +285,15 @@ describe('recorder.uploadSession (manual)', () => {
     w.dispatchReady();
     await startP;
     const sid = (recorder.getStats()).sessionId!;
+    // Seed the session into IDB (the real worker's EventStore would do this; the mock does not).
+    await seedSession(sid);
     const stopP = recorder.stop();
     w.dispatchStopped();
     await stopP;
+    // Wait for the background auto-upload (triggered by stop()) to finish before issuing
+    // the manual uploadSession call — both share the uploading Set, so concurrent calls
+    // for the same session throw upload-in-progress.
+    await vi.waitFor(() => expect(vi.mocked(uploadReelFile)).toHaveBeenCalledOnce(), { timeout: 2000 });
     await expect(recorder.uploadSession(sid)).resolves.toBeDefined();
   });
 });
