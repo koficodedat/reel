@@ -1,3 +1,6 @@
+import type { UploadResult } from '@reel/session';
+import { ReelError } from './errors.js';
+
 export function isSSR(): boolean {
   return typeof window === 'undefined';
 }
@@ -16,10 +19,10 @@ export class NoOpRecorder {
   on(_event: string, _handler: (...args: unknown[]) => void): this { return this; }
   off(_event: string, _handler: (...args: unknown[]) => void): this { return this; }
   exportSession(_sessionId: string): Promise<Uint8Array> {
-    return Promise.reject(new Error('ReelError: no-op'));
+    return Promise.reject(new ReelError('storage-unavailable'));
   }
-  uploadSession(_sessionId: string): Promise<{ shareUrl?: string }> {
-    return Promise.reject(new Error('ReelError: no-op'));
+  uploadSession(_sessionId: string): Promise<UploadResult> {
+    return Promise.reject(new ReelError('storage-unavailable'));
   }
   getStats() {
     return {
