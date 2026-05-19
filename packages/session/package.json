@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "bin": {
+    "reel": "./bin/inspect.js"
+  },
   "engines": { "node": ">=18" },
   "scripts": {
     "test": "vitest run",
