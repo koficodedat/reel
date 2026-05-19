@@ -1313,6 +1313,28 @@ Session File Layout
 
 Player supports current + 2 prior format versions. Player validates `sdk_feature_flags` — refuses to play if a flag is set that the player's runtime can't support.
 
+### 8.1.1 Phase 1.x Format (`SREC` v1) and `npx reel inspect`
+
+The full chunk format described in §8.1 is the target for Phase 4+. During Phase 1.x, sessions are stored using a simplified `SREC v1` binary format owned by `@reel/session`:
+
+```
+magic:           4 bytes   "SREC" (0x53 0x52 0x45 0x43)
+format_version:  1 byte    0x01
+sessionIdLength: 1 byte    uint8 (max 255 UTF-8 bytes)
+sessionId:       N bytes   UTF-8
+startedAt:       8 bytes   int64 big-endian (ms since epoch)
+stoppedAt:       8 bytes   int64 big-endian (ms since epoch)
+urlLength:       2 bytes   uint16 big-endian (max 65535 UTF-8 bytes)
+url:             M bytes   UTF-8
+chunkCount:      4 bytes   uint32 big-endian
+[chunkLength:    4 bytes   uint32 big-endian  ]  ← repeated chunkCount times
+[chunkData:      chunkLength bytes             ]
+```
+
+`@reel/session` ships a thin `npx reel inspect <file.reel>` command that validates magic bytes and pretty-prints the session header and per-chunk byte sizes. Event decoding is out of scope for `inspect` (it requires the `@reel/core` codec; `@reel/session` has no dependency on `@reel/core`). The full interactive session viewer with event replay is the `cli` package deferred to Phase 5b.
+
+`shareUrl` is stored in IDB only — it is never written to the `.reel` file.
+
 ### 8.2 Local Storage — IndexedDB
 
 (Flattened top-level metadata + `session_meta` companion store with indexes. Atomic compaction transaction across stores — same as v5.)
