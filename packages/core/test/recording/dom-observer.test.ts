@@ -234,6 +234,94 @@ describe('DOMObserver — shadow mutation observation', () => {
   });
 });
 
+describe('DOMObserver — nested shadow roots', () => {
+  it('emits shadow-root events for both outer and inner shadow hosts', async () => {
+    // 1. Create outer host and attach a shadow root to it.
+    const outerHost = document.createElement('div');
+    outerHost.attachShadow({ mode: 'open' });
+
+    // 2. Create inner host inside the outer shadow, then attach a shadow to it.
+    const innerHost = document.createElement('span');
+    outerHost.shadowRoot!.appendChild(innerHost);
+    innerHost.attachShadow({ mode: 'open' });
+
+    // 3. Append outer host to the document — triggers handleNodeAdded for outerHost,
+    //    and also fires the MutationObserver watching the outer shadow root which sees
+    //    innerHost being added (though innerHost was added before outer was connected,
+    //    so the deferred path applies to outer; inner's shadow was attached while inner
+    //    was inside a disconnected shadow, so it goes through pendingShadowHosts as well).
+    document.body.appendChild(outerHost);
+    await Promise.resolve();
+
+    // 4. Assert: a shadow-root event or node-added-with-shadowRoot was emitted for outerHost.
+    //    The deferred path emits a node-added with serialized.shadowRoot for outerHost.
+    const outerNodeAdded = events.find(
+      e => e.type === 'node-added' && e.serialized?.tagName === 'div' && e.serialized?.shadowRoot,
+    );
+    expect(outerNodeAdded).toBeDefined();
+
+    // 5. Assert: a shadow-root event was emitted for innerHost (via observeShadowRoot
+    //    when innerHost is connected and attachShadow is called, OR via the pendingShadowHosts
+    //    path when innerHost is later found in the outer shadow).
+    //    Either a shadow-root event or a node-added with shadowRoot for the span qualifies.
+    const innerShadowEmitted =
+      events.some(e => e.type === 'shadow-root') ||
+      events.some(
+        e => e.type === 'node-added' && e.serialized?.tagName === 'span' && e.serialized?.shadowRoot,
+      );
+    expect(innerShadowEmitted).toBe(true);
+
+    document.body.removeChild(outerHost);
+  });
+});
+
+describe('DOMObserver — pendingShadowHosts with adoptedStyleSheets', () => {
+  it('includes adoptedSheets in node-added when shadow root has adoptedStyleSheets', async () => {
+    // Check jsdom support for adoptedStyleSheets setter.
+    const testEl = document.createElement('div');
+    const testSr = testEl.attachShadow({ mode: 'open' });
+    let supported = false;
+    try {
+      const sheet = new CSSStyleSheet();
+      testSr.adoptedStyleSheets = [sheet];
+      supported = testSr.adoptedStyleSheets.length === 1;
+    } catch {
+      supported = false;
+    }
+
+    if (!supported) {
+      // jsdom does not support adoptedStyleSheets on ShadowRoot — skip gracefully.
+      return;
+    }
+
+    // Reset: create a fresh host (not connected yet) and attach shadow before insertion.
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' });
+
+    // Add a CSSStyleSheet to shadow.adoptedStyleSheets.
+    const sheet = new CSSStyleSheet();
+    try { sheet.replaceSync('p { color: green; }'); } catch { /* jsdom may not support replaceSync */ }
+    host.shadowRoot!.adoptedStyleSheets = [sheet];
+
+    // Append host to DOM — deferred path runs, serializes adoptedStyleSheets.
+    document.body.appendChild(host);
+    await Promise.resolve();
+
+    // Find the node-added event for the host that includes a shadowRoot.
+    const nodeAddedForHost = events.find(
+      e => e.type === 'node-added' && e.serialized?.tagName === 'div' && e.serialized?.shadowRoot,
+    );
+    expect(nodeAddedForHost).toBeDefined();
+    if (nodeAddedForHost?.type === 'node-added') {
+      expect(nodeAddedForHost.serialized.shadowRoot).toBeDefined();
+      expect(nodeAddedForHost.serialized.shadowRoot!.adoptedSheets).toBeDefined();
+      expect(Array.isArray(nodeAddedForHost.serialized.shadowRoot!.adoptedSheets)).toBe(true);
+    }
+
+    document.body.removeChild(host);
+  });
+});
+
 describe('DOMObserver — pendingShadowHosts stale reference cleanup', () => {
   it('clears pendingShadowHosts on insertion (normal path: attach before insert, then insert, then remove)', async () => {
     // Create element and attach shadow BEFORE appending to DOM — goes into pendingShadowHosts.

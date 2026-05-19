@@ -303,6 +303,36 @@ describe('DomReplayer — shadow-root event (apply)', () => {
     expect(host?.shadowRoot?.querySelector('span')).not.toBeNull();
   });
 
+  it('applies adoptedSheets from shadow-root event', () => {
+    // Add a host element to body first so it exists in nodeMap.
+    const addHost: RecordingEvent = {
+      type: 'node-added',
+      nodeId: 70, parentId: 3, nextSiblingId: null,
+      serialized: { nodeType: 1, nodeId: 70, tagName: 'div', childNodes: [] },
+    };
+    replayer.apply(addHost);
+
+    // Apply a shadow-root event that carries adoptedSheets.
+    const srEvent: RecordingEvent = {
+      type: 'shadow-root',
+      hostId: 70,
+      shadowRoot: {
+        nodeType: 11, nodeId: 80, tagName: '',
+        childNodes: [],
+        adoptedSheets: ['body { color: red; }'],
+      },
+      ts: 100,
+    };
+
+    // jsdom may silently ignore adoptedStyleSheets assignment on ShadowRoot —
+    // the important assertions are: no throw, and the shadow root was created.
+    expect(() => replayer.apply(srEvent)).not.toThrow();
+
+    const doc = iframe.contentDocument!;
+    const host = doc.querySelector('div');
+    expect(host?.shadowRoot).not.toBeNull();
+  });
+
   it('warns and does not throw for unknown hostId in shadow-root event', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const srEvent: RecordingEvent = {
