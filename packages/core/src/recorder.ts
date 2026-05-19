@@ -130,6 +130,17 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   async function handleCrash(reason: CrashReason, crashedWorker: Worker): Promise<void> {
     if (state !== 'recording') return;
     if (isRespawning) return;
+
+    // MC transport has no crash recovery — clean up and surface the error.
+    if (transport === 'message-channel') {
+      state = 'stopped';
+      if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
+      dispatcher && removeDispatcher(dispatcher);
+      crashedWorker.terminate();
+      emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
+      return;
+    }
+
     isRespawning = true;
 
     if (respawnCount >= cfg.worker.maxRespawns) {

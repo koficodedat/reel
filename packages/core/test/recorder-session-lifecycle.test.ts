@@ -298,3 +298,36 @@ describe('getStats()', () => {
     expect(stats.workerStatus).toBe('unknown');
   });
 });
+
+describe('worker crash — MC transport path', () => {
+  it('transitions to stopped and emits error when worker.onerror fires on MC path', async () => {
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    const w = makeReadyWorker();
+    w.postMessage = vi.fn((msg: unknown) => {
+      const m = msg as { type?: string };
+      if (m?.type === 'mc-init') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+    });
+
+    const recorder = await startRecorder(w);
+    expect(recorder.getState()).toBe('recording');
+
+    const errors: unknown[] = [];
+    recorder.on('error', (err) => errors.push(err));
+
+    // Simulate a worker crash by firing onerror (ErrorEvent is not available in Node, use a cast)
+    w.onerror?.({ type: 'error' } as ErrorEvent);
+
+    expect(recorder.getState()).toBe('stopped');
+    expect(errors).toHaveLength(1);
+    const err = errors[0];
+    expect(err).toBeInstanceOf(Error);
+    expect((err as { code?: string }).code).toBe('worker-crash');
+
+    // Mark as stopped so afterEach doesn't try to discard
+    currentRecorder = null;
+  });
+});
