@@ -656,15 +656,14 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   async function uploadSession(sessionId: string): Promise<UploadResult> {
     if (!cfg.uploadUrl) throw new ReelError('upload-not-configured');
-    const db = await _dbPromise;
-    if (db === null) throw new ReelError('storage-unavailable');
-    const session = await getSession(db, sessionId);
-    if (!session) throw new ReelError('session-not-found');
-    if (session.stoppedAt === undefined) throw new ReelError('session-not-stopped');
     if (uploading.has(sessionId)) throw new UploadError('upload-in-progress');
-
     uploading.add(sessionId);
     try {
+      const db = await _dbPromise;
+      if (db === null) throw new ReelError('storage-unavailable');
+      const session = await getSession(db, sessionId);
+      if (!session) throw new ReelError('session-not-found');
+      if (session.stoppedAt === undefined) throw new ReelError('session-not-stopped');
       const chunks = await readSessionChunks(db, sessionId);
       const data = assembleReelFile(
         { sessionId, startedAt: session.startedAt, stoppedAt: session.stoppedAt, url: session.url },
