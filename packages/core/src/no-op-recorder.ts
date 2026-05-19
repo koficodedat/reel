@@ -15,6 +15,12 @@ export class NoOpRecorder {
   track(_name: string, _data?: unknown): void { }
   on(_event: string, _handler: (...args: unknown[]) => void): this { return this; }
   off(_event: string, _handler: (...args: unknown[]) => void): this { return this; }
+  exportSession(_sessionId: string): Promise<Uint8Array> {
+    return Promise.reject(new Error('ReelError: no-op'));
+  }
+  uploadSession(_sessionId: string): Promise<{ shareUrl?: string }> {
+    return Promise.reject(new Error('ReelError: no-op'));
+  }
   getStats() {
     return {
       state: 'idle' as const,

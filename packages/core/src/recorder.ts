@@ -11,7 +11,7 @@ import {
   SLAB_HEADER_BYTE_SIZE, SLAB_CAPACITY,
   PAYLOAD_OFFSET, HEARTBEAT_TS,
 } from './transport/sab-constants.js';
-import { RecorderError } from './errors.js';
+import { RecorderError, ReelError } from './errors.js';
 import { assertTransition, type RecorderState } from './state-machine.js';
 import { resolveConfig } from './config/resolve.js';
 import { isSSR, NoOpRecorder } from './no-op-recorder.js';
@@ -20,7 +20,11 @@ import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
-import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions } from './storage/idb.js';
+import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, setShareUrl } from './storage/idb.js';
+import {
+  assembleReelFile, uploadReelFile, UploadError,
+  type UploadResult,
+} from '@reel/session';
 import type { RecordingEvent, CustomEvent_ } from './recording/events.js';
 
 export type { RecorderState };
@@ -49,6 +53,9 @@ export interface Recorder {
   addMetadata(key: string, value: unknown): this;
   setLogLevel(level: 'debug' | 'info' | 'warn' | 'error'): void;
   track(name: string, data?: unknown): void;
+  exportSession(sessionId: string): Promise<Uint8Array>;
+  uploadSession(sessionId: string): Promise<UploadResult>;
+  on(event: 'upload-error', handler: (payload: UploadErrorEvent) => void): this;
   on(event: 'stats', handler: (stats: RecorderStats) => void): this;
   on(event: string, handler: (...args: unknown[]) => void): this;
   off(event: 'stats', handler: (stats: RecorderStats) => void): this;
@@ -56,10 +63,24 @@ export interface Recorder {
   getStats(): RecorderStats;
 }
 
+export interface UploadErrorEvent {
+  code:      'upload-failed' | 'invalid-url' | 'insecure-url' | 'assembly-failed' | 'share-url-storage-failed';
+  attempts?: number;
+  status?:   number;
+  cause?:    unknown;
+}
+
 export function createRecorder(config: SessionRecorderConfigInput = {}): Recorder {
   if (isSSR()) return new NoOpRecorder() as unknown as Recorder;
 
   const cfg = resolveConfig(config);
+
+  // _dbPromise: lazily-opened IDB connection, created at construction and reused.
+  // Resolves to null if openDB() fails (storage unavailable).
+  const _dbPromise: Promise<IDBDatabase | null> = openDB().catch(() => null);
+  const _uploadController = new AbortController();
+  const uploading = new Set<string>();
+
   const transport = resolveTransport();
 
   let state: RecorderState = 'idle';
@@ -137,6 +158,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
       dispatcher && removeDispatcher(dispatcher);
       crashedWorker.terminate();
+      _uploadController.abort(new RecorderError('worker-crash', { reason, respawnCount }));
       emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
       return;
     }
@@ -147,6 +169,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       isRespawning = false;
       state = 'stopped';
       dispatcher && removeDispatcher(dispatcher);
+      _uploadController.abort(new RecorderError('worker-crash', { reason, respawnCount }));
       emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
       return;
     }
@@ -536,9 +559,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     };
   }
 
+  function on(event: 'upload-error', handler: (payload: UploadErrorEvent) => void): Recorder;
   function on(event: 'stats', handler: (stats: RecorderStats) => void): Recorder;
   function on(event: string, handler: (...args: unknown[]) => void): Recorder;
-  function on(event: string, handler: ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
+  function on(event: string, handler: ((payload: UploadErrorEvent) => void) | ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
     if (!listeners.has(event)) listeners.set(event, []);
     listeners.get(event)!.push(handler as (...args: unknown[]) => void);
     return recorder;
@@ -554,6 +578,15 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return recorder;
   }
 
-  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats };
+  // Temporary stubs — implementations added in Tasks 11 and 13
+  async function exportSession(_sessionId: string): Promise<Uint8Array> {
+    throw new ReelError('storage-unavailable'); // replaced in Task 11
+  }
+
+  async function uploadSession(_sessionId: string): Promise<UploadResult> {
+    throw new ReelError('storage-unavailable'); // replaced in Task 13
+  }
+
+  const recorder: Recorder = { start, stop, discard, getState, writeEvent, addMetadata, setLogLevel, track, on, off, getStats, exportSession, uploadSession };
   return recorder;
 }
