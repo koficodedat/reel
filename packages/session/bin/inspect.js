@@ -22,7 +22,7 @@ try {
 const buf = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
 
 // Validate magic
-if (buf.length < 4 || buf[0] !== MAGIC[0] || buf[1] !== MAGIC[1] || buf[2] !== MAGIC[2] || buf[3] !== MAGIC[3]) {
+if (buf.byteLength < 4 || buf[0] !== MAGIC[0] || buf[1] !== MAGIC[1] || buf[2] !== MAGIC[2] || buf[3] !== MAGIC[3]) {
   process.stderr.write('Error: not a .reel file (invalid magic bytes — expected SREC)\n');
   process.exit(1);
 }
@@ -31,7 +31,7 @@ const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 let offset = 4;
 
 // format_version
-if (offset + 1 > buf.length) { process.stderr.write('Error: corrupt-data\n'); process.exit(1); }
+if (offset + 1 > buf.byteLength) { process.stderr.write('Error: corrupt-data\n'); process.exit(1); }
 const version = view.getUint8(offset); offset += 1;
 if (version !== 0x01) {
   process.stderr.write(`Error: unsupported format version: ${version}\n`);
@@ -39,25 +39,25 @@ if (version !== 0x01) {
 }
 
 // sessionIdLength + sessionId
-if (offset + 1 > buf.length) { process.stderr.write('Error: corrupt-data\n'); process.exit(1); }
+if (offset + 1 > buf.byteLength) { process.stderr.write('Error: corrupt-data\n'); process.exit(1); }
 const sessionIdLength = view.getUint8(offset); offset += 1;
-if (offset + sessionIdLength > buf.length) { process.stderr.write('Error: corrupt-data (sessionId truncated)\n'); process.exit(1); }
+if (offset + sessionIdLength > buf.byteLength) { process.stderr.write('Error: corrupt-data (sessionId truncated)\n'); process.exit(1); }
 const dec = new TextDecoder();
 const sessionId = dec.decode(buf.subarray(offset, offset + sessionIdLength)); offset += sessionIdLength;
 
 // startedAt + stoppedAt (int64 big-endian)
-if (offset + 16 > buf.length) { process.stderr.write('Error: corrupt-data (timestamps truncated)\n'); process.exit(1); }
+if (offset + 16 > buf.byteLength) { process.stderr.write('Error: corrupt-data (timestamps truncated)\n'); process.exit(1); }
 const startedAt = Number(view.getBigInt64(offset)); offset += 8;
 const stoppedAt = Number(view.getBigInt64(offset)); offset += 8;
 
 // urlLength + url
-if (offset + 2 > buf.length) { process.stderr.write('Error: corrupt-data (urlLength truncated)\n'); process.exit(1); }
+if (offset + 2 > buf.byteLength) { process.stderr.write('Error: corrupt-data (urlLength truncated)\n'); process.exit(1); }
 const urlLength = view.getUint16(offset); offset += 2;
-if (offset + urlLength > buf.length) { process.stderr.write('Error: corrupt-data (url truncated)\n'); process.exit(1); }
+if (offset + urlLength > buf.byteLength) { process.stderr.write('Error: corrupt-data (url truncated)\n'); process.exit(1); }
 const url = dec.decode(buf.subarray(offset, offset + urlLength)); offset += urlLength;
 
 // chunkCount
-if (offset + 4 > buf.length) { process.stderr.write('Error: corrupt-data (chunkCount truncated)\n'); process.exit(1); }
+if (offset + 4 > buf.byteLength) { process.stderr.write('Error: corrupt-data (chunkCount truncated)\n'); process.exit(1); }
 const chunkCount = view.getUint32(offset); offset += 4;
 
 // Format duration
@@ -76,11 +76,15 @@ console.log(`Chunks:      ${chunkCount}`);
 console.log('');
 
 for (let i = 0; i < chunkCount; i++) {
-  if (offset + 4 > buf.length) {
+  if (offset + 4 > buf.byteLength) {
     process.stderr.write(`Error: corrupt-data (chunk ${i} length truncated)\n`);
     process.exit(1);
   }
   const chunkLength = view.getUint32(offset); offset += 4;
+  if (offset + chunkLength > buf.byteLength) {
+    process.stderr.write(`Error: corrupt-data (chunk ${i} body truncated)\n`);
+    process.exit(1);
+  }
   console.log(`Chunk ${String(i).padStart(2, ' ')}: ${String(chunkLength).padStart(6, ' ')} bytes`);
   offset += chunkLength;
 }
