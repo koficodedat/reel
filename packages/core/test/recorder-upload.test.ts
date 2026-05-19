@@ -149,6 +149,69 @@ describe('auto-upload after stop()', () => {
     expect(setShareUrlSpy).not.toHaveBeenCalled();
   });
 
+  it('aborts auto-upload when _uploadController is aborted (worker crash path)', async () => {
+    // Replace AbortController globally so we can capture the instance created by createRecorder
+    // and abort it directly — mirroring what handleCrash does in the worker-crash path.
+    const OriginalAbortController = globalThis.AbortController;
+    let capturedController: AbortController | null = null;
+    class CapturingAbortController extends OriginalAbortController {
+      constructor() {
+        super();
+        capturedController = this;
+      }
+    }
+    vi.stubGlobal('AbortController', CapturingAbortController);
+
+    try {
+      // uploadReelFile waits until aborted; respects the abort signal.
+      let resolveSignalCapture!: (signal: AbortSignal) => void;
+      const signalCaptured = new Promise<AbortSignal>(res => { resolveSignalCapture = res; });
+
+      vi.mocked(uploadReelFile).mockImplementation((_url, _data, opts) => {
+        return new Promise<{ shareUrl?: string }>((_, reject) => {
+          const signal = opts?.signal;
+          if (signal) {
+            resolveSignalCapture(signal);
+            if (signal.aborted) {
+              reject(new DOMException('Aborted', 'AbortError'));
+              return;
+            }
+            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          }
+        });
+      });
+
+      const w = makeReadyWorker();
+      const recorder = createRecorder({
+        worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+        uploadUrl: 'https://upload.example.com/sessions',
+      });
+      const errors: unknown[] = [];
+      recorder.on('upload-error', (payload) => errors.push(payload));
+
+      const startP = recorder.start();
+      w.dispatchReady();
+      await startP;
+      const stopP = recorder.stop();
+      w.dispatchStopped();
+      await stopP;
+
+      // Wait for uploadReelFile to be called and capture the abort signal it received
+      const signal = await signalCaptured;
+      expect(signal).toBeInstanceOf(AbortSignal);
+
+      // Abort the controller (mirrors what handleCrash does in the worker-crash path)
+      capturedController!.abort(new Error('worker-crash'));
+
+      // The signal should now be aborted; wait for upload-error
+      await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), { timeout: 2000 });
+      // upload-failed (not assembly-failed) because assembly succeeded and upload was aborted
+      expect((errors[0] as { code: string }).code).toBe('upload-failed');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('emits share-url-storage-failed when setShareUrl throws', async () => {
     vi.mocked(uploadReelFile).mockResolvedValue({ shareUrl: 'https://share.example.com/abc' });
     const idbModule = await import('../src/storage/idb.js');

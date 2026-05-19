@@ -69,4 +69,20 @@ describe('recorder.exportSession', () => {
     const recorder = createRecorder();
     await expect(recorder.exportSession('any-id')).rejects.toMatchObject({ code: 'storage-unavailable' });
   });
+
+  it('throws ReelError("storage-unavailable") when openDB() hangs past 5s timeout', async () => {
+    vi.useFakeTimers();
+    const idbModule = await import('../src/storage/idb.js');
+    // Mock openDB to never resolve (simulates IDB initialization stall)
+    vi.spyOn(idbModule, 'openDB').mockReturnValueOnce(new Promise(() => { /* never resolves */ }));
+    const recorder = createRecorder();
+    const p = recorder.exportSession('any-id');
+    // Suppress unhandled-rejection warning — the timer fires during advanceTimersByTimeAsync
+    // and rejects p before the await expect(p) line below can attach a handler.
+    p.catch(() => {});
+    // Advance past the 5 000 ms IDB_OPEN_TIMEOUT_MS
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(p).rejects.toMatchObject({ code: 'storage-unavailable' });
+    vi.useRealTimers();
+  });
 });
