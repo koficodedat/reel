@@ -277,24 +277,7 @@ describe('DOMObserver — nested shadow roots', () => {
 
 describe('DOMObserver — pendingShadowHosts with adoptedStyleSheets', () => {
   it('includes adoptedSheets in node-added when shadow root has adoptedStyleSheets', async () => {
-    // Check jsdom support for adoptedStyleSheets setter.
-    const testEl = document.createElement('div');
-    const testSr = testEl.attachShadow({ mode: 'open' });
-    let supported = false;
-    try {
-      const sheet = new CSSStyleSheet();
-      testSr.adoptedStyleSheets = [sheet];
-      supported = testSr.adoptedStyleSheets.length === 1;
-    } catch {
-      supported = false;
-    }
-
-    if (!supported) {
-      // jsdom does not support adoptedStyleSheets on ShadowRoot — skip gracefully.
-      return;
-    }
-
-    // Reset: create a fresh host (not connected yet) and attach shadow before insertion.
+    // Create a fresh host (not connected yet) and attach shadow before insertion.
     const host = document.createElement('div');
     host.attachShadow({ mode: 'open' });
 
