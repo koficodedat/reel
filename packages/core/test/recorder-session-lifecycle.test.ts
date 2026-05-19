@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { createRecorder } from '../src/recorder.js';
 import type { Recorder } from '../src/recorder.js';
+import { encode, decodeChunk } from '../src/transport/codec.js';
+import type { PointerEvent_ } from '../src/recording/events.js';
 
 // In Node env, window is undefined, so isSSR() returns true and createRecorder()
 // returns a NoOpRecorder. Override so tests exercise the real recorder path.
@@ -361,6 +363,154 @@ describe('worker crash — MC transport path', () => {
     expect((err as { code?: string }).code).toBe('worker-crash');
 
     // Mark as stopped so afterEach doesn't try to discard
+    currentRecorder = null;
+  });
+});
+
+describe('stop() — MC drain sequence', () => {
+  it('events written before stop() are present in the mc-flush payloads the worker received', async () => {
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    // Capture every mc-flush message the worker receives
+    const flushMessages: Array<{ buf: ArrayBuffer; byteLength: number; sendIdx: number }> = [];
+
+    const w = makeReadyWorker();
+    w.postMessage = vi.fn((msg: unknown, _transfer?: unknown) => {
+      const m = msg as { type?: string; buf?: ArrayBuffer; byteLength?: number; sendIdx?: number };
+      if (m?.type === 'mc-init') {
+        // Reply mc-ready asynchronously so start() can resolve
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+      if (m?.type === 'mc-flush' && m.buf !== undefined && m.byteLength !== undefined && m.sendIdx !== undefined) {
+        // Record a copy of the payload (buf is "transferred" — copy before it becomes detached)
+        flushMessages.push({
+          buf: m.buf.slice(0),
+          byteLength: m.byteLength,
+          sendIdx: m.sendIdx,
+        });
+        // Reply mc-flush-ack so the permanent onmessage handler can return the buffer.
+        // This runs as a microtask — during the setTimeout(0) yield in stop()'s drain sequence
+        // the ack can arrive in time for the second flushTick to reuse the buffer.
+        const sendIdx = m.sendIdx;
+        const returnedBuf = m.buf;
+        Promise.resolve().then(() =>
+          w.onmessage?.({ data: { type: 'mc-flush-ack', sendIdx, buf: returnedBuf } } as MessageEvent),
+        );
+      }
+      if (m?.type === 'stop') {
+        // Reply worker-stopped so stop() can resolve
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent));
+      }
+    });
+
+    const recorder = await startRecorder(w);
+
+    // Write two events before stop — they batch in mcBuffer without triggering an auto-flush
+    const ev1: PointerEvent_ = { type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 10, y: 20, retargeted: false, ts: 100 };
+    const ev2: PointerEvent_ = { type: 'pointer', kind: 'pointerup',   targetNodeId: 2, x: 30, y: 40, retargeted: false, ts: 200 };
+    recorder.writeEvent(encode(ev1));
+    recorder.writeEvent(encode(ev2));
+
+    // stop() runs the drain: flushTick → yield → flushTick → send 'stop' → await worker-stopped
+    await recorder.stop();
+
+    // At least one mc-flush must have been sent (the first drain flush)
+    expect(flushMessages.length).toBeGreaterThanOrEqual(1);
+
+    // Concatenate all flushed payloads and decode — every event written before stop must appear
+    const totalBytes = flushMessages.reduce((sum, f) => sum + f.byteLength, 0);
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const f of flushMessages) {
+      combined.set(new Uint8Array(f.buf, 0, f.byteLength), offset);
+      offset += f.byteLength;
+    }
+
+    const decoded = decodeChunk(combined);
+    expect(decoded).toHaveLength(2);
+    expect(decoded[0]).toEqual(ev1);
+    expect(decoded[1]).toEqual(ev2);
+
+    // Recorder should have transitioned to stopped
+    expect(recorder.getState()).toBe('stopped');
+    // Mark as stopped so afterEach doesn't try to discard
+    currentRecorder = null;
+  });
+
+  it('sends TWO mc-flush messages when the first buffer was in-flight at stop time', async () => {
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    const flushMessages: Array<{ buf: ArrayBuffer; byteLength: number; sendIdx: number }> = [];
+
+    const w = makeReadyWorker();
+    w.postMessage = vi.fn((msg: unknown, _transfer?: unknown) => {
+      const m = msg as { type?: string; buf?: ArrayBuffer; byteLength?: number; sendIdx?: number };
+      if (m?.type === 'mc-init') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+      if (m?.type === 'mc-flush' && m.buf !== undefined && m.byteLength !== undefined && m.sendIdx !== undefined) {
+        flushMessages.push({ buf: m.buf.slice(0), byteLength: m.byteLength, sendIdx: m.sendIdx });
+        // Return the buffer via mc-flush-ack so the permanent onmessage handler can reclaim it.
+        // The ack is delivered as a microtask — it will be processed during the setTimeout(0)
+        // yield inside stop()'s drain sequence, returning the buffer before the second flushTick.
+        const sendIdx = m.sendIdx;
+        const returnedBuf = m.buf;
+        Promise.resolve().then(() =>
+          w.onmessage?.({ data: { type: 'mc-flush-ack', sendIdx, buf: returnedBuf } } as MessageEvent),
+        );
+      }
+      if (m?.type === 'stop') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'worker-stopped' } } as MessageEvent));
+      }
+    });
+
+    // Use fake timers from the start so that the mcFlushTimer (setInterval at 100 ms inside
+    // start()) is captured by Vitest's timer mock and can be advanced on demand.
+    vi.useFakeTimers();
+
+    const recorder = await startRecorder(w);
+
+    const ev1: PointerEvent_ = { type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 10, y: 20, retargeted: false, ts: 100 };
+    const ev2: PointerEvent_ = { type: 'pointer', kind: 'pointerup',   targetNodeId: 2, x: 30, y: 40, retargeted: false, ts: 200 };
+
+    // Write ev1 to buffer 0 — no auto-flush yet (23 bytes << 75% of 256 000-byte default buffer).
+    recorder.writeEvent(encode(ev1));
+
+    // Advance 100 ms: the periodic mcFlushTimer fires, sending buffer 0 in-flight (flush #1).
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Write ev2 — buffer 0 is in-flight (no ack yet), so ev2 lands in buffer 1.
+    recorder.writeEvent(encode(ev2));
+
+    // stop() drain:
+    //   1. flushTick() — flushes buffer 1 → flush #2
+    //   2. await setTimeout(0) — yields; the mc-flush-ack microtask runs and returns buffer 0
+    //   3. flushTick() — buffer 1 is now empty → no-op
+    // We advance timers to let the setTimeout(0) inside stop() resolve.
+    const stopP = recorder.stop();
+    await vi.advanceTimersByTimeAsync(0);   // resolves the setTimeout(0) drain yield
+    await stopP;
+
+    // Two mc-flush messages: one from the periodic flush (#1) and one from the stop drain (#2).
+    expect(flushMessages.length).toBeGreaterThanOrEqual(2);
+
+    // All events must survive across both flushes.
+    const totalBytes = flushMessages.reduce((sum, f) => sum + f.byteLength, 0);
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const f of flushMessages) {
+      combined.set(new Uint8Array(f.buf, 0, f.byteLength), offset);
+      offset += f.byteLength;
+    }
+
+    const decoded = decodeChunk(combined);
+    expect(decoded).toHaveLength(2);
+    expect(decoded[0]).toEqual(ev1);
+    expect(decoded[1]).toEqual(ev2);
+
+    expect(recorder.getState()).toBe('stopped');
     currentRecorder = null;
   });
 });
