@@ -299,6 +299,39 @@ describe('getStats()', () => {
   });
 });
 
+describe('start() — MC transport timeout', () => {
+  it('rejects with worker-init-timeout and sets state to stopped when mc-ready is never sent', async () => {
+    const detectModule = await import('../src/transport/detect.js');
+    vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
+
+    // This worker handles 'ready' (so waitForReady resolves) but never replies with 'mc-ready'
+    // to the 'mc-init' message — the inner MC timeout should fire.
+    const w = makeReadyWorker();
+    w.postMessage = vi.fn((msg: unknown) => {
+      // Intentionally do nothing for 'mc-init' — no 'mc-ready' reply ever comes.
+    });
+
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => w as unknown as Worker,
+        readyTimeoutMs: 50,
+      },
+    });
+    currentRecorder = recorder;
+
+    const startP = recorder.start();
+    // Resolve the outer waitForReady so the MC path proceeds to await mc-ready.
+    w.dispatchReady();
+
+    await expect(startP).rejects.toMatchObject({ code: 'worker-init-timeout' });
+    expect(recorder.getState()).toBe('stopped');
+
+    // Mark as stopped so afterEach doesn't try to discard
+    currentRecorder = null;
+  });
+});
+
 describe('worker crash — MC transport path', () => {
   it('transitions to stopped and emits error when worker.onerror fires on MC path', async () => {
     const detectModule = await import('../src/transport/detect.js');

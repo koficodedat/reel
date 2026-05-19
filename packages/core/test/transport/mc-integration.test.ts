@@ -3,6 +3,7 @@ import { createMCDispatcher, removeDispatcher } from '../../src/dispatcher.js';
 import { createMCBuffer } from '../../src/transport/mc.js';
 import { decodeChunk } from '../../src/transport/codec.js';
 import type { PointerEvent_, KeyboardEvent_, ScrollEvent_ } from '../../src/recording/events.js';
+import type { OverflowReason } from '../../src/transport/mc.js';
 
 describe('MC full-chain integration: record → MCBuffer → decodeChunk', () => {
   const pointerEvent: PointerEvent_ = {
@@ -131,6 +132,60 @@ describe('MC full-chain integration: record → MCBuffer → decodeChunk', () =>
     );
     expect(decodedBatch2).toHaveLength(1);
     expect(decodedBatch2[0]).toEqual(keyboardEvent);
+  });
+
+  it('mc-event-exceeds-buffer: calls onOverflow and does not flush when event is larger than batchSizeBytes', () => {
+    const onFlush = vi.fn();
+    const onOverflow = vi.fn();
+
+    const mc = createMCBuffer({
+      batchSizeBytes: 10,
+      onFlush,
+      onOverflow,
+    });
+
+    // Write a 20-byte payload — larger than the 10-byte buffer
+    const data = new Uint8Array(20).fill(0xab);
+    mc.writeEvent(data);
+
+    expect(onOverflow).toHaveBeenCalledOnce();
+    expect(onOverflow).toHaveBeenCalledWith('mc-event-exceeds-buffer' satisfies OverflowReason);
+    expect(onFlush).not.toHaveBeenCalled();
+  });
+
+  it('mc-buffers-in-flight: calls onOverflow when both buffers are already in-flight', () => {
+    const onFlush = vi.fn();
+    const onOverflow = vi.fn();
+
+    const mc = createMCBuffer({
+      batchSizeBytes: 64,
+      onFlush,
+      onOverflow,
+    });
+
+    // Write some bytes and flush — buffer 0 goes in-flight (bufferAvailable[0] = false).
+    const firstData = new Uint8Array(8).fill(0x01);
+    mc.writeEvent(firstData);
+    mc.flushTick();
+
+    expect(onFlush).toHaveBeenCalledOnce();
+    // Do NOT call returnBuffer — buffer 0 stays in-flight.
+
+    // Write more bytes into the now-active buffer 1 and flush again.
+    const secondData = new Uint8Array(8).fill(0x02);
+    mc.writeEvent(secondData);
+    mc.flushTick();
+
+    // Buffer 1 was available, so this flush succeeds (buffer 1 now in-flight too).
+    expect(onFlush).toHaveBeenCalledTimes(2);
+
+    // Now both buffers are in-flight. A third flushTick should trigger the overflow.
+    const thirdData = new Uint8Array(8).fill(0x03);
+    mc.writeEvent(thirdData);
+    mc.flushTick();
+
+    expect(onOverflow).toHaveBeenCalledOnce();
+    expect(onOverflow).toHaveBeenCalledWith('mc-buffers-in-flight' satisfies OverflowReason);
   });
 
   it('large batch with many events does not lose or corrupt any', () => {
