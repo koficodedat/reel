@@ -9,7 +9,8 @@
     "noImplicitOverride": true,
     "isolatedModules": true,
     "esModuleInterop": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["node"]
   },
   "include": ["src", "test", "bin"]
 }
