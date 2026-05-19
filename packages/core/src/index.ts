@@ -1,12 +1,14 @@
 export { createRecorder } from './recorder.js';
-export type { Recorder, RecorderState, RecorderStats } from './recorder.js';
+export type { Recorder, RecorderState, RecorderStats, UploadErrorEvent } from './recorder.js';
 export { RecorderError } from './errors.js';
 export type { RecorderErrorCode } from './errors.js';
+export { ReelError } from './errors.js';
+export type { ReelErrorCode } from './errors.js';
 export type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
 export { ts, at, ms } from './types/timestamps.js';
 export type { Ts, At, Ms } from './types/timestamps.js';
 
 export { encode, decode, decodeChunk } from './transport/codec.js';
-export { openDB, readSessionChunks, listSessions, readChunk, getSession, getLastChunkIndex } from './storage/idb.js';
+export { openDB, readSessionChunks, listSessions, readChunk, getSession, getLastChunkIndex, setShareUrl } from './storage/idb.js';
 export type { SessionHeader } from './storage/idb.js';
 export type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_ } from './recording/events.js';

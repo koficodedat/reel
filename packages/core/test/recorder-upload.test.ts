@@ -185,3 +185,109 @@ describe('auto-upload after stop()', () => {
     expect((errors[0] as { code: string }).code).toBe('share-url-storage-failed');
   });
 });
+
+describe('recorder.uploadSession (manual)', () => {
+  it('resolves { shareUrl } on success', async () => {
+    vi.mocked(uploadReelFile).mockResolvedValue({ shareUrl: 'https://share.example.com/manual' });
+    const db = await openDB();
+    await upsertSession(db, { sessionId: 'manual-sess', startedAt: 1000, url: 'https://x.com', stoppedAt: 2000 });
+    await writeChunk(db, 'manual-sess', 0, new Uint8Array([0x01]));
+    db.close();
+
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    const result = await recorder.uploadSession('manual-sess');
+    expect(result.shareUrl).toBe('https://share.example.com/manual');
+  });
+
+  it('does NOT emit on("upload-error") when uploadSession rejects', async () => {
+    const { UploadError } = await import('@reel/session');
+    vi.mocked(uploadReelFile).mockRejectedValue(new UploadError('upload-failed', { attempts: 1 }));
+    const db = await openDB();
+    await upsertSession(db, { sessionId: 'manual-reject', startedAt: 1000, url: 'https://x.com', stoppedAt: 2000 });
+    db.close();
+
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    const errors: unknown[] = [];
+    recorder.on('upload-error', (e) => errors.push(e));
+    await expect(recorder.uploadSession('manual-reject')).rejects.toBeInstanceOf(UploadError);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('throws ReelError("upload-not-configured") when no uploadUrl configured', async () => {
+    const recorder = createRecorder(); // no uploadUrl
+    await expect(recorder.uploadSession('any-sess')).rejects.toMatchObject({ code: 'upload-not-configured' });
+  });
+
+  it('throws ReelError("session-not-stopped") when stoppedAt absent', async () => {
+    const db = await openDB();
+    await upsertSession(db, { sessionId: 'not-stopped', startedAt: 1000, url: 'https://x.com' });
+    db.close();
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    await expect(recorder.uploadSession('not-stopped')).rejects.toMatchObject({ code: 'session-not-stopped' });
+  });
+
+  it('throws ReelError("session-not-found") for unknown sessionId', async () => {
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    await expect(recorder.uploadSession('unknown-id')).rejects.toMatchObject({ code: 'session-not-found' });
+  });
+
+  it('throws ReelError("storage-unavailable") when openDB() rejected at construction', async () => {
+    const idbModule = await import('../src/storage/idb.js');
+    vi.spyOn(idbModule, 'openDB').mockRejectedValueOnce(new Error('IDB unavailable'));
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    await expect(recorder.uploadSession('any-sess')).rejects.toMatchObject({ code: 'storage-unavailable' });
+  });
+
+  it('throws UploadError("upload-in-progress") when same session is already uploading', async () => {
+    const { UploadError } = await import('@reel/session');
+    let resolveUpload!: () => void;
+    vi.mocked(uploadReelFile).mockReturnValue(new Promise(resolve => { resolveUpload = () => resolve({ shareUrl: undefined }); }));
+
+    const db = await openDB();
+    await upsertSession(db, { sessionId: 'concurrent', startedAt: 1000, url: 'https://x.com', stoppedAt: 2000 });
+    await writeChunk(db, 'concurrent', 0, new Uint8Array([0x01]));
+    db.close();
+
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    const first = recorder.uploadSession('concurrent');
+    await expect(recorder.uploadSession('concurrent')).rejects.toSatisfy(
+      (e: unknown) => e instanceof UploadError && (e as { code: string }).code === 'upload-in-progress'
+    );
+    resolveUpload();
+    await first;
+  });
+
+  it('releases guard after failure so second call proceeds', async () => {
+    const { UploadError } = await import('@reel/session');
+    vi.mocked(uploadReelFile)
+      .mockRejectedValueOnce(new UploadError('upload-failed', { attempts: 1 }))
+      .mockResolvedValueOnce({ shareUrl: undefined });
+
+    const db = await openDB();
+    await upsertSession(db, { sessionId: 'retry-guard', startedAt: 1000, url: 'https://x.com', stoppedAt: 2000 });
+    await writeChunk(db, 'retry-guard', 0, new Uint8Array([0x01]));
+    db.close();
+
+    const recorder = createRecorder({ uploadUrl: 'https://upload.example.com/sessions' });
+    await expect(recorder.uploadSession('retry-guard')).rejects.toBeInstanceOf(UploadError);
+    const result = await recorder.uploadSession('retry-guard');
+    expect(result.shareUrl).toBeUndefined();
+  });
+
+  it('is callable after stop() has resolved', async () => {
+    vi.mocked(uploadReelFile).mockResolvedValue({ shareUrl: undefined });
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+      uploadUrl: 'https://upload.example.com/sessions',
+    });
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
+    const sid = (recorder.getStats()).sessionId!;
+    const stopP = recorder.stop();
+    w.dispatchStopped();
+    await stopP;
+    await expect(recorder.uploadSession(sid)).resolves.toBeDefined();
+  });
+});
