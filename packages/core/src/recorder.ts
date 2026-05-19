@@ -77,7 +77,13 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   // _dbPromise: lazily-opened IDB connection, created at construction and reused.
   // Resolves to null if openDB() fails (storage unavailable).
-  const _dbPromise: Promise<IDBDatabase | null> = openDB().catch(() => null);
+  const IDB_OPEN_TIMEOUT_MS = 5_000;
+  const _dbPromise: Promise<IDBDatabase | null> = Promise.race([
+    openDB(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('IDB open timeout')), IDB_OPEN_TIMEOUT_MS),
+    ),
+  ]).catch(() => null);
   const _uploadController = new AbortController();
   const uploading = new Set<string>();        // all in-flight uploads (manual + auto)
 

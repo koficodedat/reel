@@ -116,26 +116,13 @@ describe('auto-upload after stop()', () => {
     expect((errors[0] as { code: string }).code).toBe('upload-failed');
   });
 
-  it('emits upload-error with code invalid-url (not assembly-failed) for invalid uploadUrl', async () => {
-    const { UploadError } = await import('@reel/session');
-    vi.mocked(uploadReelFile).mockRejectedValue(new UploadError('invalid-url'));
-
-    const w = makeReadyWorker();
-    const recorder = createRecorder({
-      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
-      uploadUrl: 'not-a-url',
-    });
-    const errors: unknown[] = [];
-    recorder.on('upload-error', (payload) => errors.push(payload));
-    const startP = recorder.start();
-    w.dispatchReady();
-    await startP;
-    const stopP = recorder.stop();
-    w.dispatchStopped();
-    await stopP;
-
-    await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), { timeout: 2000 });
-    expect((errors[0] as { code: string }).code).toBe('invalid-url');
+  it('throws RecorderError("invalid-config") at construction time for invalid uploadUrl', () => {
+    expect(() =>
+      createRecorder({
+        worker: { strategy: 'provided', factory: () => ({} as unknown as Worker) },
+        uploadUrl: 'not-a-url',
+      }),
+    ).toThrow(expect.objectContaining({ code: 'invalid-config', detail: expect.objectContaining({ field: 'uploadUrl' }) }));
   });
 
   it('writes shareUrl to IDB when upload succeeds with shareUrl', async () => {

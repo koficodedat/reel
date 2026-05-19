@@ -81,4 +81,15 @@ export function validateConfig(config: SessionRecorderConfig): void {
       reason: 'Must be >= 0',
     });
   }
+
+  if (config.uploadUrl !== undefined) {
+    try {
+      new URL(config.uploadUrl);
+    } catch {
+      throw new RecorderError('invalid-config', {
+        field: 'uploadUrl',
+        reason: 'Must be a valid absolute URL',
+      });
+    }
+  }
 }
