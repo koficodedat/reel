@@ -238,7 +238,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       sessionId = crypto.randomUUID();
       startedAt = Date.now();
       perfStartTs = performance.now();
-      recordingUrl = (typeof location !== 'undefined' ? location.href : '');
+      recordingUrl = (typeof location !== 'undefined' ? location.href : '') || 'unknown';
 
       if (transport === 'sab') {
         sab  = new SharedArrayBuffer(HEADER_BYTE_SIZE + cfg.eventQueue.capacity * SLOT_SIZE);
@@ -479,46 +479,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         capturedUrl !== null
       ) {
         uploading.add(capturedSessionId);
-        void (async () => {
-          try {
-            let data: Uint8Array;
-            try {
-              const db = await _dbPromise;
-              if (db === null) throw new Error('storage-unavailable');
-              const hdr = await getSession(db, capturedSessionId);
-              const autoStoppedAt = hdr?.stoppedAt ?? Date.now();
-              const effectiveUrl = capturedUrl || hdr?.url || 'unknown';
-              const chunks = await readSessionChunks(db, capturedSessionId);
-              data = assembleReelFile(
-                { sessionId: capturedSessionId, startedAt: capturedStartedAt, stoppedAt: autoStoppedAt, url: effectiveUrl },
-                chunks,
-              );
-            } catch (err) {
-              emit('upload-error', { code: 'assembly-failed', cause: err });
-              return;
-            }
-
-            try {
-              const result = await uploadReelFile(uploadUrl, data, { signal: _uploadController.signal });
-              if (typeof result.shareUrl === 'string') {
-                try {
-                  const db = await _dbPromise;
-                  if (db !== null) await setShareUrl(db, capturedSessionId, result.shareUrl);
-                } catch (err) {
-                  emit('upload-error', { code: 'share-url-storage-failed', cause: err });
-                }
-              }
-            } catch (err) {
-              if (err instanceof UploadError) {
-                emit('upload-error', { code: err.code as 'upload-failed' | 'invalid-url' | 'insecure-url', attempts: err.detail?.attempts, status: err.detail?.status, cause: err });
-              } else {
-                emit('upload-error', { code: 'upload-failed', cause: err });
-              }
-            }
-          } finally {
-            uploading.delete(capturedSessionId);
-          }
-        })();
+        void _runAutoUpload(capturedSessionId, capturedStartedAt, capturedUrl, uploadUrl);
       }
     })();
 
@@ -639,6 +600,51 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     const idx = handlers.indexOf(handler as (...args: unknown[]) => void);
     if (idx !== -1) handlers.splice(idx, 1);
     return recorder;
+  }
+
+  async function _runAutoUpload(
+    capturedSessionId: string,
+    capturedStartedAt: number,
+    capturedUrl: string,
+    uploadUrl: string,
+  ): Promise<void> {
+    try {
+      let data: Uint8Array;
+      try {
+        const db = await _dbPromise;
+        if (db === null) throw new Error('storage-unavailable');
+        const hdr = await getSession(db, capturedSessionId);
+        const autoStoppedAt = hdr?.stoppedAt ?? Date.now();
+        const chunks = await readSessionChunks(db, capturedSessionId);
+        data = assembleReelFile(
+          { sessionId: capturedSessionId, startedAt: capturedStartedAt, stoppedAt: autoStoppedAt, url: capturedUrl },
+          chunks,
+        );
+      } catch (err) {
+        emit('upload-error', { code: 'assembly-failed', cause: err });
+        return;
+      }
+
+      try {
+        const result = await uploadReelFile(uploadUrl, data, { signal: _uploadController.signal });
+        if (typeof result.shareUrl === 'string') {
+          try {
+            const db = await _dbPromise;
+            if (db !== null) await setShareUrl(db, capturedSessionId, result.shareUrl);
+          } catch (err) {
+            emit('upload-error', { code: 'share-url-storage-failed', cause: err });
+          }
+        }
+      } catch (err) {
+        if (err instanceof UploadError) {
+          emit('upload-error', { code: err.code as 'upload-failed' | 'invalid-url' | 'insecure-url', attempts: err.detail?.attempts, status: err.detail?.status, cause: err });
+        } else {
+          emit('upload-error', { code: 'upload-failed', cause: err });
+        }
+      }
+    } finally {
+      uploading.delete(capturedSessionId);
+    }
   }
 
   async function exportSession(sessionId: string): Promise<Uint8Array> {

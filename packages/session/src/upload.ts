@@ -90,6 +90,8 @@ export async function uploadReelFile(
   const maxRetries  = Math.max(1, opts.maxRetries ?? 3);
   const baseDelayMs = opts.retryBaseDelayMs ?? 1000;
   const timeoutMs   = opts.timeoutMs ?? 30_000;
+  // Strip CRLF: some HTTP servers fold long headers and may inject \r\n into
+  // the reflected session-id value; strip defensively before using as a header value.
   const sessionId   = extractSessionId(data).replace(/[\r\n]/g, '');
 
   let lastError: UploadError = new UploadError('upload-failed', { attempts: maxRetries });
