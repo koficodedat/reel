@@ -12,6 +12,8 @@ export interface MCBuffer {
   returnBuffer(sendIdx: number, buf: ArrayBuffer): void;
 }
 
+const MC_AUTO_FLUSH_THRESHOLD = 0.75;
+
 export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
   const { batchSizeBytes, onFlush, onOverflow } = opts;
 
@@ -46,7 +48,7 @@ export function createMCBuffer(opts: MCBufferOptions): MCBuffer {
     }
     view.set(data, writeOffset);
     writeOffset += data.byteLength;
-    if (writeOffset > batchSizeBytes * 0.75) flushTick();
+    if (writeOffset > batchSizeBytes * MC_AUTO_FLUSH_THRESHOLD) flushTick();
   }
 
   function returnBuffer(sendIdx: number, buf: ArrayBuffer): void {

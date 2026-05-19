@@ -243,7 +243,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           onFlush: (buf, byteLength, sendIdx) => {
             worker.postMessage({ type: 'mc-flush', buf, byteLength, sendIdx }, [buf]);
           },
-          onOverflow: () => {},
+          onOverflow: () => {}, // intentional silent drop — matches SAB overflow behaviour; no recovery path on MC
         });
 
         // Wait for mc-ready before proceeding (worker creates EventStore).

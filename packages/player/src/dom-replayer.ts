@@ -153,7 +153,7 @@ export class DomReplayer {
         }
         break;
       }
-      // No-ops in Phase 1.11: pointer, keyboard, focus, selection, clipboard, drag, visibility
+      // Not yet replayed: pointer, keyboard, focus, selection, clipboard, drag, visibility
       default: break;
     }
   }
