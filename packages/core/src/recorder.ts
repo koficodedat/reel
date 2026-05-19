@@ -20,7 +20,7 @@ import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { encode } from './transport/codec.js';
-import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, setShareUrl } from './storage/idb.js';
+import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, readSessionChunks, setShareUrl } from './storage/idb.js';
 import {
   assembleReelFile, uploadReelFile, UploadError,
   type UploadResult,
@@ -578,9 +578,17 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     return recorder;
   }
 
-  // Temporary stubs — implementations added in Tasks 11 and 13
-  async function exportSession(_sessionId: string): Promise<Uint8Array> {
-    throw new ReelError('storage-unavailable'); // replaced in Task 11
+  async function exportSession(sessionId: string): Promise<Uint8Array> {
+    const db = await _dbPromise;
+    if (db === null) throw new ReelError('storage-unavailable');
+    const session = await getSession(db, sessionId);
+    if (!session) throw new ReelError('session-not-found');
+    if (session.stoppedAt === undefined) throw new ReelError('session-not-stopped');
+    const chunks = await readSessionChunks(db, sessionId);
+    return assembleReelFile(
+      { sessionId, startedAt: session.startedAt, stoppedAt: session.stoppedAt, url: session.url },
+      chunks,
+    );
   }
 
   async function uploadSession(_sessionId: string): Promise<UploadResult> {
