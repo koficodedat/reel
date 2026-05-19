@@ -105,7 +105,7 @@ export async function uploadReelFile(
           'Content-Type':      'application/octet-stream',
           'X-Reel-Session-Id': sessionId,
         },
-        body: data,
+        body: data as unknown as BodyInit,
         signal: combined,
       });
     } catch (err) {

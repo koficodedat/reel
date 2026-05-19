@@ -169,7 +169,7 @@ describe('decodeReelFile — round-trip', () => {
 
   it('accepts ArrayBuffer input', () => {
     const data = assembleReelFile(BASE, []);
-    const decoded = decodeReelFile(data.buffer);
+    const decoded = decodeReelFile(data.buffer as ArrayBuffer);
     expect(decoded.sessionId).toBe(BASE.sessionId);
   });
 
