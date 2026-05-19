@@ -16,3 +16,18 @@ export class RecorderError extends Error {
     this.name = 'RecorderError';
   }
 }
+
+export type ReelErrorCode =
+  | 'session-not-found'
+  | 'session-not-stopped'
+  | 'upload-not-configured'
+  | 'storage-unavailable';
+
+export class ReelError extends Error {
+  constructor(
+    public readonly code: ReelErrorCode,
+  ) {
+    super(`ReelError: ${code}`);
+    this.name = 'ReelError';
+  }
+}

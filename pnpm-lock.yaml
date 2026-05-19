@@ -9,6 +9,10 @@ importers:
   .: {}
 
   packages/core:
+    dependencies:
+      '@reel/session':
+        specifier: workspace:*
+        version: link:../session
     devDependencies:
       '@playwright/test':
         specifier: ^1.44.0
@@ -41,6 +45,15 @@ importers:
       jsdom:
         specifier: ^24.0.0
         version: 24.1.3
+      typescript:
+        specifier: ^5.4.0
+        version: 5.9.3
+      vitest:
+        specifier: ^1.6.0
+        version: 1.6.1(jsdom@24.1.3)
+
+  packages/session:
+    devDependencies:
       typescript:
         specifier: ^5.4.0
         version: 5.9.3

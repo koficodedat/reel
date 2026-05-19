@@ -80,6 +80,7 @@ export interface SessionRecorderConfigInput {
   logLevel?: 'debug' | 'info' | 'warn' | 'error';
   plugins?: unknown[];
   statsIntervalMs?: number;
+  uploadUrl?: string; // POST endpoint for auto-upload on stop(); undefined = no upload
   observability?: {
     enabled?: boolean;
     captureNetwork?: boolean;
@@ -136,6 +137,7 @@ export interface SessionRecorderConfig {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   plugins: unknown[];
   statsIntervalMs: number;
+  uploadUrl?: string;
   observability: {
     enabled: boolean;
     captureNetwork: boolean;
