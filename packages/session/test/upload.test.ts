@@ -113,6 +113,8 @@ const REEL_DATA: Uint8Array = (() => {
 })();
 
 describe('uploadReelFile — URL validation', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it('rejects with invalid-url for non-parseable URL, fetch never called', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -124,7 +126,6 @@ describe('uploadReelFile — URL validation', () => {
       expect((e as UploadError).code).toBe('invalid-url');
     }
     expect(fetchMock).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it('rejects with insecure-url for http with non-local host, fetch never called', async () => {
@@ -137,25 +138,21 @@ describe('uploadReelFile — URL validation', () => {
       expect((e as UploadError).code).toBe('insecure-url');
     }
     expect(fetchMock).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it('accepts http://localhost without insecure-url error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(200, {})));
     await expect(uploadReelFile('http://localhost/upload', REEL_DATA)).resolves.toBeDefined();
-    vi.unstubAllGlobals();
   });
 
   it('accepts http://127.0.0.1', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(200, {})));
     await expect(uploadReelFile('http://127.0.0.1/upload', REEL_DATA)).resolves.toBeDefined();
-    vi.unstubAllGlobals();
   });
 
   it('accepts http://[::1]', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeResponse(200, {})));
     await expect(uploadReelFile('http://[::1]/upload', REEL_DATA)).resolves.toBeDefined();
-    vi.unstubAllGlobals();
   });
 });
 
@@ -372,9 +369,8 @@ describe('uploadReelFile — request headers', () => {
       return Promise.resolve(makeResponse(200, {}));
     }));
     await uploadReelFile(UPLOAD_URL, buf).catch(() => {}); // may fail body parse, that's fine
-    if (capturedInit.length > 0) {
-      const headers = capturedInit[0]!.headers as Record<string, string>;
-      expect(headers['X-Reel-Session-Id']).toBe('abcX-Evil: h');
-    }
+    expect(capturedInit).toHaveLength(1);
+    const headers = capturedInit[0]!.headers as Record<string, string>;
+    expect(headers['X-Reel-Session-Id']).toBe('abcX-Evil: h');
   });
 });
