@@ -1335,6 +1335,8 @@ chunkCount:      4 bytes   uint32 big-endian
 
 `shareUrl` is stored in IDB only — it is never written to the `.reel` file.
 
+**Format version upgrade protocol:** `FORMAT_VERSION` is currently `0x01`. When a new version is introduced, `decodeReelFile` will throw a `ReelFormatError` with `code: 'unsupported-version'` and `version: N`. Callers should catch this and either upgrade the file or reject it. New `FORMAT_VERSION` constants are added to `@reel/session/src/format.ts`; old versions remain decodeable until explicitly deprecated.
+
 ### 8.2 Local Storage — IndexedDB
 
 (Flattened top-level metadata + `session_meta` companion store with indexes. Atomic compaction transaction across stores — same as v5.)
@@ -1524,6 +1526,31 @@ await recorder.discard();     // immediate terminate; delete local; DELETE remot
 ```
 
 ```typescript
+// Export a stored session as a .reel binary (works for historical sessions too)
+// Throws ReelError('session-not-found') | ReelError('session-not-stopped') | ReelError('storage-unavailable')
+const binary: Uint8Array = await recorder.exportSession(sessionId);
+
+// Manually upload a session; returns { shareUrl? } from the server response.
+// Throws ReelError('upload-not-configured') if no uploadUrl was set.
+// Throws UploadError('upload-in-progress') if the same session is already uploading.
+// Does NOT emit on('upload-error') — all failures propagate as rejections.
+const result = await recorder.uploadSession(sessionId);
+// result.shareUrl may be undefined if the server didn't return one
+
+// Auto-upload on clean stop — configure uploadUrl at recorder construction:
+const recorder = createRecorder({ uploadUrl: 'https://your-server.example.com/sessions' });
+// After stop() resolves, a background upload fires automatically (fire-and-forget).
+// Listen for upload-error to handle failures:
+recorder.on('upload-error', (payload) => {
+  // payload.code: 'assembly-failed' | 'upload-failed' | 'invalid-url' |
+  //               'insecure-url' | 'share-url-storage-failed'
+  console.error('Upload failed', payload.code, payload.cause);
+});
+// Note: calling uploadSession() immediately after stop() for the same session will
+// throw UploadError('upload-in-progress') if the auto-upload is still in flight.
+```
+
+```typescript
 interface RecordingStats {
   state: 'idle' | 'starting' | 'recording' | 'paused' | 'stopping' | 'stopped';
   sessionId: string | null;
@@ -1566,6 +1593,12 @@ recorder.on('log',       (entry: {
   message: string;
   context?: object;
   ts: number;
+}) => {});
+recorder.on('upload-error', (payload: {
+  code: 'assembly-failed' | 'upload-failed' | 'invalid-url' | 'insecure-url' | 'share-url-storage-failed';
+  attempts?: number;
+  status?: number;
+  cause?: unknown;
 }) => {});
 
 recorder.setLogLevel('debug'); // default 'warn'
