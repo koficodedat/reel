@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions, getLastChunkIndex } from '../../src/storage/idb.js';
+import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions, getLastChunkIndex, setShareUrl, getSession } from '../../src/storage/idb.js';
 import type { SessionHeader } from '../../src/storage/idb.js';
 
 let db: IDBDatabase;
@@ -105,5 +105,44 @@ describe('getLastChunkIndex', () => {
     await writeChunk(db, 'sess-b', 3, new Uint8Array([3]));
     expect(await getLastChunkIndex(db, 'sess-a')).toBe(10);
     expect(await getLastChunkIndex(db, 'sess-b')).toBe(3);
+  });
+});
+
+describe('setShareUrl', () => {
+  it('writes shareUrl to the existing SessionHeader', async () => {
+    await upsertSession(db, { sessionId: 'sess-share', startedAt: 1000, url: 'https://a.com', stoppedAt: 2000 });
+    await setShareUrl(db, 'sess-share', 'https://share.example.com/abc');
+    const record = await getSession(db, 'sess-share');
+    expect(record?.shareUrl).toBe('https://share.example.com/abc');
+  });
+
+  it('does not overwrite other SessionHeader fields when writing shareUrl', async () => {
+    await upsertSession(db, { sessionId: 'sess-preserve', startedAt: 500, url: 'https://b.com', stoppedAt: 1500 });
+    await setShareUrl(db, 'sess-preserve', 'https://share.example.com/xyz');
+    const record = await getSession(db, 'sess-preserve');
+    expect(record?.startedAt).toBe(500);
+    expect(record?.url).toBe('https://b.com');
+    expect(record?.stoppedAt).toBe(1500);
+  });
+
+  it('throws Error("session-not-found") when sessionId does not exist', async () => {
+    await expect(setShareUrl(db, 'nonexistent', 'https://share.example.com/x')).rejects.toThrow('session-not-found');
+  });
+
+  it('overwrites a previously set shareUrl', async () => {
+    await upsertSession(db, { sessionId: 'sess-overwrite', startedAt: 1000, url: 'https://c.com', stoppedAt: 2000 });
+    await setShareUrl(db, 'sess-overwrite', 'https://old.example.com');
+    await setShareUrl(db, 'sess-overwrite', 'https://new.example.com');
+    const record = await getSession(db, 'sess-overwrite');
+    expect(record?.shareUrl).toBe('https://new.example.com');
+  });
+});
+
+describe('SessionHeader shareUrl field', () => {
+  it('old records without shareUrl read back with shareUrl as undefined', async () => {
+    // Simulate a record without shareUrl (as would exist before Phase 1.13)
+    await upsertSession(db, { sessionId: 'old-sess', startedAt: 1000, url: 'https://d.com' });
+    const record = await getSession(db, 'old-sess');
+    expect(record?.shareUrl).toBeUndefined();
   });
 });

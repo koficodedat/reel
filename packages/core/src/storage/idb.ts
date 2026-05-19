@@ -3,6 +3,7 @@ export interface SessionHeader {
   startedAt:  number;
   url:        string;
   stoppedAt?: number;
+  shareUrl?:  string; // written after successful upload; undefined if server returned no shareUrl
 }
 
 const DB_NAME = 'reel';
@@ -153,6 +154,27 @@ export function finalizeSession(
     req.onsuccess = () => {
       const record = req.result as SessionHeader | undefined;
       if (record) store.put({ ...record, stoppedAt });
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export function setShareUrl(
+  db: IDBDatabase,
+  sessionId: string,
+  shareUrl: string, // always a non-undefined string; callers must not pass undefined
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readwrite');
+    const store = tx.objectStore('sessions');
+    const req = store.get(sessionId);
+    req.onsuccess = () => {
+      const record = req.result as SessionHeader | undefined;
+      if (!record) { reject(new Error('session-not-found')); return; }
+      store.put({ ...record, shareUrl });
     };
     req.onerror = () => reject(req.error);
     tx.oncomplete = () => resolve();
