@@ -35,6 +35,14 @@ export interface PlayerStats {
   bufferedUntil: number;
 }
 
+export type WithSessionTime<T> = T & { sessionTime: number };
+export type NetworkRequestEventUI = WithSessionTime<NetworkRequestEvent>;
+export type ConsoleEventUI        = WithSessionTime<ConsoleEvent>;
+export type AppErrorEventUI       = WithSessionTime<ErrorEvent_>;
+export type CustomEventUI         = WithSessionTime<CustomEvent_>;
+export type NavigationEventUI     = { url: string; method: 'push' | 'replace' | 'pop'; sessionTime: number };
+export type InteractionEvent      = { type: 'click' | 'scroll' | 'input'; target: string; sessionTime: number };
+
 export interface Player {
   play(): void;
   pause(): void;
@@ -43,16 +51,39 @@ export interface Player {
   prefetch(fromMs: number, toMs: number): void;
   getState(): PlayerState;
   getStats(): PlayerStats;
-  on(event: 'network-request', handler: (e: NetworkRequestEvent) => void): this;
-  on(event: 'console',         handler: (e: ConsoleEvent) => void): this;
-  on(event: 'app-error',       handler: (e: ErrorEvent_) => void): this;
-  on(event: 'custom',          handler: (e: CustomEvent_) => void): this;
+  // data events (with sessionTime)
+  on(event: 'network-request', handler: (e: NetworkRequestEventUI)  => void): this;
+  on(event: 'console',         handler: (e: ConsoleEventUI)         => void): this;
+  on(event: 'app-error',       handler: (e: AppErrorEventUI)        => void): this;
+  on(event: 'custom',          handler: (e: CustomEventUI)          => void): this;
+  // interaction / navigation
+  on(event: 'navigation',      handler: (e: NavigationEventUI)      => void): this;
+  on(event: 'interaction',     handler: (e: InteractionEvent)       => void): this;
+  // transport
+  on(event: 'play',            handler: () => void): this;
+  on(event: 'pause',           handler: () => void): this;
+  on(event: 'buffering',       handler: () => void): this;
+  on(event: 'buffering-resolved', handler: () => void): this;
+  on(event: 'ended',           handler: () => void): this;
+  on(event: 'ready',           handler: () => void): this;
+  on(event: 'seeked',          handler: (e: { currentTime: number }) => void): this;
+  // internal error
   on(event: 'error',           handler: (err: Error) => void): this;
   on(event: string,            handler: (...args: unknown[]) => void): this;
-  off(event: 'network-request', handler: (e: NetworkRequestEvent) => void): this;
-  off(event: 'console',         handler: (e: ConsoleEvent) => void): this;
-  off(event: 'app-error',       handler: (e: ErrorEvent_) => void): this;
-  off(event: 'custom',          handler: (e: CustomEvent_) => void): this;
+  // off mirrors
+  off(event: 'network-request', handler: (e: NetworkRequestEventUI)  => void): this;
+  off(event: 'console',         handler: (e: ConsoleEventUI)         => void): this;
+  off(event: 'app-error',       handler: (e: AppErrorEventUI)        => void): this;
+  off(event: 'custom',          handler: (e: CustomEventUI)          => void): this;
+  off(event: 'navigation',      handler: (e: NavigationEventUI)      => void): this;
+  off(event: 'interaction',     handler: (e: InteractionEvent)       => void): this;
+  off(event: 'play',            handler: () => void): this;
+  off(event: 'pause',           handler: () => void): this;
+  off(event: 'buffering',       handler: () => void): this;
+  off(event: 'buffering-resolved', handler: () => void): this;
+  off(event: 'ended',           handler: () => void): this;
+  off(event: 'ready',           handler: () => void): this;
+  off(event: 'seeked',          handler: (e: { currentTime: number }) => void): this;
   off(event: 'error',           handler: (err: Error) => void): this;
   off(event: string,            handler: (...args: unknown[]) => void): this;
   destroy(): void;
@@ -233,17 +264,30 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
   // ── Public API ────────────────────────────────────────────────────────────────
 
   type PlayerHandler =
-    | ((e: NetworkRequestEvent) => void)
-    | ((e: ConsoleEvent) => void)
-    | ((e: ErrorEvent_) => void)
-    | ((e: CustomEvent_) => void)
+    | ((e: NetworkRequestEventUI) => void)
+    | ((e: ConsoleEventUI) => void)
+    | ((e: AppErrorEventUI) => void)
+    | ((e: CustomEventUI) => void)
+    | ((e: NavigationEventUI) => void)
+    | ((e: InteractionEvent) => void)
+    | ((e: { currentTime: number }) => void)
     | ((err: Error) => void)
+    | (() => void)
     | ((...args: unknown[]) => void);
 
-  function on(event: 'network-request', handler: (e: NetworkRequestEvent) => void): Player;
-  function on(event: 'console',         handler: (e: ConsoleEvent) => void): Player;
-  function on(event: 'app-error',       handler: (e: ErrorEvent_) => void): Player;
-  function on(event: 'custom',          handler: (e: CustomEvent_) => void): Player;
+  function on(event: 'network-request', handler: (e: NetworkRequestEventUI)  => void): Player;
+  function on(event: 'console',         handler: (e: ConsoleEventUI)         => void): Player;
+  function on(event: 'app-error',       handler: (e: AppErrorEventUI)        => void): Player;
+  function on(event: 'custom',          handler: (e: CustomEventUI)          => void): Player;
+  function on(event: 'navigation',      handler: (e: NavigationEventUI)      => void): Player;
+  function on(event: 'interaction',     handler: (e: InteractionEvent)       => void): Player;
+  function on(event: 'play',            handler: () => void): Player;
+  function on(event: 'pause',           handler: () => void): Player;
+  function on(event: 'buffering',       handler: () => void): Player;
+  function on(event: 'buffering-resolved', handler: () => void): Player;
+  function on(event: 'ended',           handler: () => void): Player;
+  function on(event: 'ready',           handler: () => void): Player;
+  function on(event: 'seeked',          handler: (e: { currentTime: number }) => void): Player;
   function on(event: 'error',           handler: (err: Error) => void): Player;
   function on(event: string,            handler: (...args: unknown[]) => void): Player;
   function on(event: string, handler: PlayerHandler): Player {
@@ -252,10 +296,19 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     return player;
   }
 
-  function off(event: 'network-request', handler: (e: NetworkRequestEvent) => void): Player;
-  function off(event: 'console',         handler: (e: ConsoleEvent) => void): Player;
-  function off(event: 'app-error',       handler: (e: ErrorEvent_) => void): Player;
-  function off(event: 'custom',          handler: (e: CustomEvent_) => void): Player;
+  function off(event: 'network-request', handler: (e: NetworkRequestEventUI)  => void): Player;
+  function off(event: 'console',         handler: (e: ConsoleEventUI)         => void): Player;
+  function off(event: 'app-error',       handler: (e: AppErrorEventUI)        => void): Player;
+  function off(event: 'custom',          handler: (e: CustomEventUI)          => void): Player;
+  function off(event: 'navigation',      handler: (e: NavigationEventUI)      => void): Player;
+  function off(event: 'interaction',     handler: (e: InteractionEvent)       => void): Player;
+  function off(event: 'play',            handler: () => void): Player;
+  function off(event: 'pause',           handler: () => void): Player;
+  function off(event: 'buffering',       handler: () => void): Player;
+  function off(event: 'buffering-resolved', handler: () => void): Player;
+  function off(event: 'ended',           handler: () => void): Player;
+  function off(event: 'ready',           handler: () => void): Player;
+  function off(event: 'seeked',          handler: (e: { currentTime: number }) => void): Player;
   function off(event: 'error',           handler: (err: Error) => void): Player;
   function off(event: string,            handler: (...args: unknown[]) => void): Player;
   function off(event: string, handler: PlayerHandler): Player {
