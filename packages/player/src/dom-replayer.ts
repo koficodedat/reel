@@ -4,22 +4,24 @@ import { applyLetterbox, initDoc } from './iframe.js';
 export interface DomReplayerOptions {
   iframe: HTMLIFrameElement;
   container: HTMLElement;
-  onNavigation?: (url: string, method: 'push' | 'replace' | 'pop') => void;
+  onNavigation?: (url: string, method: 'push' | 'replace' | 'pop', ts: number) => void;
   onNetworkRequest?: (event: NetworkRequestEvent) => void;
   onConsole?: (event: ConsoleEvent) => void;
   onAppError?: (event: ErrorEvent_) => void;
   onCustom?: (event: CustomEvent_) => void;
+  onInteraction?: (type: 'click' | 'scroll' | 'input', target: string, ts: number) => void;
   ResizeObserverCtor?: typeof ResizeObserver;
 }
 
 export class DomReplayer {
   readonly #iframe: HTMLIFrameElement;
   readonly #container: HTMLElement;
-  readonly #onNavigation: (url: string, method: 'push' | 'replace' | 'pop') => void;
+  readonly #onNavigation: (url: string, method: 'push' | 'replace' | 'pop', ts: number) => void;
   readonly #onNetworkRequest: ((event: NetworkRequestEvent) => void) | undefined;
   readonly #onConsole: ((event: ConsoleEvent) => void) | undefined;
   readonly #onAppError: ((event: ErrorEvent_) => void) | undefined;
   readonly #onCustom: ((event: CustomEvent_) => void) | undefined;
+  readonly #onInteraction: ((type: 'click' | 'scroll' | 'input', target: string, ts: number) => void) | undefined;
   readonly #ResizeObserver: typeof ResizeObserver;
 
   #nodeMap = new Map<number, Node>();
@@ -34,6 +36,7 @@ export class DomReplayer {
     this.#onConsole = opts.onConsole;
     this.#onAppError = opts.onAppError;
     this.#onCustom = opts.onCustom;
+    this.#onInteraction = opts.onInteraction;
     this.#ResizeObserver = opts.ResizeObserverCtor ?? window.ResizeObserver;
   }
 
@@ -107,6 +110,7 @@ export class DomReplayer {
           (node as Element).scrollLeft = event.x;
           (node as Element).scrollTop = event.y;
         }
+        this.#onInteraction?.('scroll', describeNode(node), event.ts);
         break;
       }
       case 'input': {
@@ -123,12 +127,13 @@ export class DomReplayer {
         } else {
           (el as HTMLInputElement | HTMLTextAreaElement).value = event.value;
         }
+        this.#onInteraction?.('input', describeNode(el as Node), event.ts);
         break;
       }
       case 'navigation': {
         const base = doc.head.querySelector('base');
         if (base) base.setAttribute('href', event.url);
-        this.#onNavigation(event.url, event.method);
+        this.#onNavigation(event.url, event.method, event.ts);
         break;
       }
       case 'network-request': { this.#onNetworkRequest?.(event); break; }
@@ -153,7 +158,14 @@ export class DomReplayer {
         }
         break;
       }
-      // Not yet replayed: pointer, keyboard, focus, selection, clipboard, drag, visibility
+      case 'pointer': {
+        if (event.kind !== 'pointerup') break;
+        const target = this.#nodeMap.get(event.targetNodeId);
+        if (!target) break;
+        this.#onInteraction?.('click', describeNode(target), event.ts);
+        break;
+      }
+      // Not yet replayed: keyboard, focus, selection, clipboard, drag, visibility
       default: break;
     }
   }
@@ -244,4 +256,13 @@ export class DomReplayer {
   #warn(nodeId: number): void {
     console.warn('[reel] unknown nodeId:', nodeId);
   }
+}
+
+function describeNode(node: Node): string {
+  if (node.nodeType !== 1) return node.nodeName.toLowerCase();
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  const id = el.id ? `#${el.id}` : '';
+  const cls = el.classList[0] ? `.${el.classList[0]}` : '';
+  return `${tag}${id}${cls}`;
 }

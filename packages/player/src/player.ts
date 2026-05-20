@@ -159,7 +159,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     iframe,
     container,
     ResizeObserverCtor: config.ResizeObserverCtor,
-    onNavigation(url, method) {
+    onNavigation(url, method, _ts) {
       if (seekInProgress) return;
       emit('navigation', { url, method, sessionTime: clock.getTime() });
     },
@@ -178,6 +178,10 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     onCustom(event) {
       if (seekInProgress) return;
       emit('custom', { ...event, sessionTime: clock.getTime() });
+    },
+    onInteraction(type, target, _ts) {
+      if (seekInProgress) return;
+      emit('interaction', { type, target, sessionTime: clock.getTime() });
     },
   });
 

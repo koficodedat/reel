@@ -144,7 +144,7 @@ describe('DomReplayer — mutations', () => {
     const r = new DomReplayer({ iframe: iframe2, container, onNavigation: onNav, ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver });
     r.apply(minSnapshot(), 'https://a.com');
     r.apply({ type: 'navigation', url: 'https://b.com', method: 'push', ts: 100 });
-    expect(onNav).toHaveBeenCalledWith('https://b.com', 'push');
+    expect(onNav).toHaveBeenCalledWith('https://b.com', 'push', 100);
   });
 
   it('blocked node: has data-reel-blocked attr, registered in nodeMap', () => {
@@ -404,5 +404,84 @@ describe('DomReplayer — observability event callbacks', () => {
     r.apply(minSnapshot());
     const ev: NetworkRequestEvent = { type: 'network-request', method: 'GET', url: 'https://x.com', status: 200, ts: 500, durationMs: 10 };
     expect(() => r.apply(ev)).not.toThrow();
+  });
+});
+
+// ── onInteraction + onNavigation ts ───────────────────────────────────────────
+
+function makeReplayerWithCallbacks(iframe: HTMLIFrameElement, container: HTMLElement) {
+  const onInteraction = vi.fn();
+  const onNavigation = vi.fn();
+  const NoopRO = vi.fn().mockImplementation(() => ({ observe: vi.fn(), disconnect: vi.fn() }));
+  const replayer = new DomReplayer({
+    iframe, container, onInteraction, onNavigation,
+    ResizeObserverCtor: NoopRO as unknown as typeof ResizeObserver,
+  });
+  return { replayer, onInteraction, onNavigation };
+}
+
+describe('DomReplayer — onInteraction + onNavigation ts', () => {
+  let iframe: HTMLIFrameElement;
+  let container: HTMLElement;
+
+  beforeEach(() => {
+    container = makeContainer();
+    iframe = makeIframe(container);
+  });
+
+  it('onNavigation is called with (url, method, ts)', () => {
+    const { replayer, onNavigation } = makeReplayerWithCallbacks(iframe, container);
+    replayer.apply(minSnapshot(), 'https://start.com');
+    replayer.apply({ type: 'navigation', url: 'https://next.com', method: 'push', ts: 1234 });
+    expect(onNavigation).toHaveBeenCalledWith('https://next.com', 'push', 1234);
+  });
+
+  it('onInteraction("click") fires for pointerup but NOT pointerdown or pointermove', () => {
+    const { replayer, onInteraction } = makeReplayerWithCallbacks(iframe, container);
+    replayer.apply(minSnapshot());
+
+    // Add a target node
+    replayer.apply({
+      type: 'node-added', nodeId: 100, parentId: 3, nextSiblingId: null,
+      serialized: { nodeType: 1, nodeId: 100, tagName: 'button', childNodes: [] },
+    });
+
+    replayer.apply({ type: 'pointer', kind: 'pointerdown', targetNodeId: 100, x: 10, y: 10, retargeted: false, ts: 100 });
+    expect(onInteraction).not.toHaveBeenCalled();
+
+    replayer.apply({ type: 'pointer', kind: 'pointermove', targetNodeId: 100, x: 12, y: 12, retargeted: false, ts: 110 });
+    expect(onInteraction).not.toHaveBeenCalled();
+
+    replayer.apply({ type: 'pointer', kind: 'pointerup', targetNodeId: 100, x: 10, y: 10, retargeted: false, ts: 120 });
+    expect(onInteraction).toHaveBeenCalledTimes(1);
+    expect(onInteraction).toHaveBeenCalledWith('click', expect.any(String), 120);
+  });
+
+  it('onInteraction("scroll") fires for scroll events', () => {
+    const { replayer, onInteraction } = makeReplayerWithCallbacks(iframe, container);
+    replayer.apply(minSnapshot());
+
+    replayer.apply({
+      type: 'node-added', nodeId: 101, parentId: 3, nextSiblingId: null,
+      serialized: { nodeType: 1, nodeId: 101, tagName: 'div', childNodes: [] },
+    });
+
+    replayer.apply({ type: 'scroll', targetNodeId: 101, x: 0, y: 50, ts: 200 });
+    expect(onInteraction).toHaveBeenCalledTimes(1);
+    expect(onInteraction).toHaveBeenCalledWith('scroll', expect.any(String), 200);
+  });
+
+  it('onInteraction("input") fires for input events', () => {
+    const { replayer, onInteraction } = makeReplayerWithCallbacks(iframe, container);
+    replayer.apply(minSnapshot());
+
+    replayer.apply({
+      type: 'node-added', nodeId: 102, parentId: 3, nextSiblingId: null,
+      serialized: { nodeType: 1, nodeId: 102, tagName: 'input', childNodes: [] },
+    });
+
+    replayer.apply({ type: 'input', targetNodeId: 102, value: 'hello', ts: 300 });
+    expect(onInteraction).toHaveBeenCalledTimes(1);
+    expect(onInteraction).toHaveBeenCalledWith('input', expect.any(String), 300);
   });
 });
