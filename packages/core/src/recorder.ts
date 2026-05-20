@@ -40,9 +40,9 @@ export interface RecorderStats {
   eventCountByType: Record<string, number>;
   workerStatus: 'alive' | 'dead' | 'unknown';
   workerLastHeartbeatTs: number | null;
-  storageQuotaUsed: null;
-  storageQuotaTotal: null;
-  storageQuotaCheckedAt: null;
+  storageQuotaUsed: number | null;
+  storageQuotaTotal: number | null;
+  storageQuotaCheckedAt: number | null;
 }
 
 export interface Recorder {
@@ -137,6 +137,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let startedAt: number | null = null;
   let recordingUrl: string | null = null;
   let stoppedAt: number | null = null;
+  let storageQuotaUsed: number | null = null;
+  let storageQuotaTotal: number | null = null;
+  let storageQuotaCheckedAt: number | null = null;
+  let quotaTimer: ReturnType<typeof setInterval> | null = null;
 
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
@@ -429,6 +433,20 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         statsTimer = setInterval(() => emit('stats', recorder.getStats()), cfg.statsIntervalMs);
       }
 
+      if (cfg.statsIntervalMs > 0 && typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+        const estimate = navigator.storage.estimate.bind(navigator.storage);
+        const refreshQuota = () => {
+          estimate().then(({ usage, quota }) => {
+            if (state !== 'recording') return;
+            storageQuotaUsed = usage ?? null;
+            storageQuotaTotal = quota ?? null;
+            storageQuotaCheckedAt = Date.now();
+          }).catch(() => {}); // silently ignore — quota fields stay null
+        };
+        refreshQuota();
+        quotaTimer = setInterval(refreshQuota, cfg.statsIntervalMs);
+      }
+
       if (transport === 'sab' && typeof document !== 'undefined') {
         unloadHandler = new UnloadHandler();
         unloadHandler.install(sessionId!, startedAt!, recordingUrl!, cfg, shadowBuffer!, spawnResult!.worker);
@@ -454,6 +472,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     assertTransition(state, 'stopping');
 
     if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
+    if (quotaTimer !== null) { clearInterval(quotaTimer); quotaTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // synchronous; removes pagehide/visibilitychange listeners
     mcLifecycleHandler?.uninstall();
@@ -542,6 +561,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
+    if (quotaTimer !== null) { clearInterval(quotaTimer); quotaTimer = null; }
     if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // prevents discarded events reaching localStorage on pagehide
@@ -626,9 +646,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       eventCountByType,
       workerStatus,
       workerLastHeartbeatTs,
-      storageQuotaUsed: null,
-      storageQuotaTotal: null,
-      storageQuotaCheckedAt: null,
+      storageQuotaUsed,
+      storageQuotaTotal,
+      storageQuotaCheckedAt,
     };
   }
 
