@@ -1,0 +1,407 @@
+/* ── Root shell ─────────────────────────────────────────────────────────── */
+.reel-shell {
+  --reel-opacity-idle: 0.75;
+  --reel-opacity-focus: 1.0;
+  --reel-accent: #4f9cf9;
+  --reel-bg: rgba(15, 17, 23, 0.85);
+  --reel-radius: 8px;
+  --reel-font: system-ui, sans-serif;
+  --reel-text: #e2e8f0;
+  --reel-text-muted: #94a3b8;
+  --reel-top-bar-h: 32px;
+  --reel-bottom-bar-h: 104px;
+
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--reel-font);
+  font-size: 13px;
+  color: var(--reel-text);
+}
+
+/* ── HUD visibility model ───────────────────────────────────────────────── */
+.reel-hud {
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+.reel-shell:hover .reel-hud {
+  opacity: 1;
+  pointer-events: auto;
+}
+.reel-hud.reel-pinned {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+.reel-hud-inner {
+  opacity: var(--reel-opacity-idle);
+  transition: opacity 0.15s ease;
+}
+.reel-hud-inner:hover {
+  opacity: var(--reel-opacity-focus);
+}
+.reel-pinned .reel-hud-inner {
+  opacity: var(--reel-opacity-focus) !important;
+}
+
+/* ── Top bar ────────────────────────────────────────────────────────────── */
+.reel-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  height: var(--reel-top-bar-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.4), transparent);
+}
+
+/* ── Route badge ────────────────────────────────────────────────────────── */
+.reel-route-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 40%;
+  padding: 2px 8px;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--reel-text);
+  overflow: hidden;
+}
+.reel-route-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Bottom bar ─────────────────────────────────────────────────────────── */
+.reel-bottom-bar {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px 8px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);
+  gap: 4px;
+}
+
+/* ── Transport controls ─────────────────────────────────────────────────── */
+.reel-transport {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.reel-time-display {
+  font-variant-numeric: tabular-nums;
+  min-width: 80px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--reel-text-muted);
+}
+.reel-speed-select {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  color: var(--reel-text);
+  font-size: 11px;
+  padding: 1px 4px;
+  cursor: pointer;
+}
+.reel-speed-select:focus {
+  outline: 1px solid var(--reel-accent);
+}
+.reel-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--reel-text);
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 4px;
+  line-height: 0;
+}
+.reel-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.reel-btn:focus-visible {
+  outline: 1px solid var(--reel-accent);
+}
+.reel-btn.reel-active {
+  color: var(--reel-accent);
+}
+
+/* ── Timeline ───────────────────────────────────────────────────────────── */
+.reel-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reel-marker-lane {
+  position: relative;
+  height: 4px;
+}
+.reel-marker {
+  position: absolute;
+  width: 2px;
+  height: 4px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+}
+.reel-track {
+  position: relative;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.reel-track-fill {
+  height: 100%;
+  background: var(--reel-accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.reel-thumb {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  background: #ffffff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  transition: left 0.1s linear;
+}
+.reel-thumb.reel-dragging {
+  transition: none;
+  cursor: grabbing;
+}
+
+/* ── Panel dock positions ───────────────────────────────────────────────── */
+.reel-panel {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  background: var(--reel-bg);
+  border-radius: var(--reel-radius);
+  overflow: hidden;
+}
+.reel-dock-right {
+  top: var(--reel-top-bar-h);
+  right: 0;
+  bottom: var(--reel-bottom-bar-h);
+  width: 280px;
+  border-radius: var(--reel-radius) 0 0 var(--reel-radius);
+}
+.reel-dock-left {
+  top: var(--reel-top-bar-h);
+  left: 0;
+  bottom: var(--reel-bottom-bar-h);
+  width: 280px;
+  border-radius: 0 var(--reel-radius) var(--reel-radius) 0;
+}
+.reel-dock-bottom {
+  left: 0;
+  right: 0;
+  bottom: var(--reel-bottom-bar-h);
+  height: 200px;
+  border-radius: var(--reel-radius) var(--reel-radius) 0 0;
+}
+.reel-panel.reel-pinned {
+  border: 2px solid var(--reel-accent);
+}
+.reel-dock-right.reel-pinned {
+  border-right: none;
+}
+.reel-dock-left.reel-pinned {
+  border-left: none;
+}
+.reel-dock-bottom.reel-pinned {
+  border-bottom: none;
+}
+.reel-hidden-panel {
+  display: none;
+}
+
+/* ── Panel header ───────────────────────────────────────────────────────── */
+.reel-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  height: 32px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+/* ── Tab list ───────────────────────────────────────────────────────────── */
+.reel-tab-list {
+  display: flex;
+  flex-direction: row;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+.reel-tab {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--reel-text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+.reel-tab:hover {
+  color: var(--reel-text);
+}
+.reel-tab[aria-selected="true"] {
+  color: var(--reel-accent);
+  border-bottom-color: var(--reel-accent);
+}
+
+/* ── Panel content ──────────────────────────────────────────────────────── */
+.reel-panel-content {
+  flex: 1;
+  overflow-y: auto;
+  height: 100%;
+}
+.reel-tab-panel[hidden] {
+  display: none;
+}
+
+/* ── Rows ───────────────────────────────────────────────────────────────── */
+.reel-row {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 6px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+}
+.reel-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* ── Marker color classes ───────────────────────────────────────────────── */
+.reel-marker-navigation  { background: #7c3aed; }
+.reel-marker-network     { background: #2563eb; }
+.reel-marker-interaction { background: #0d9488; }
+.reel-marker-custom      { background: #0891b2; }
+.reel-marker-warning     { background: #d97706; }
+.reel-marker-error       { background: #dc2626; }
+.reel-marker-annotation  { background: #e11d48; }
+
+/* ── Overlays ───────────────────────────────────────────────────────────── */
+.reel-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 20;
+  gap: 12px;
+}
+[hidden] {
+  display: none;
+}
+
+@keyframes reel-spin {
+  to { transform: rotate(360deg); }
+}
+.reel-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--reel-accent);
+  border-radius: 50%;
+  animation: reel-spin 0.8s linear infinite;
+}
+.reel-retry-btn {
+  padding: 6px 16px;
+  background: var(--reel-accent);
+  color: #fff;
+  border: none;
+  border-radius: var(--reel-radius);
+  cursor: pointer;
+  font-size: 13px;
+}
+.reel-retry-btn:hover {
+  opacity: 0.9;
+}
+.reel-buffering {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--reel-text-muted);
+}
+.reel-tooltip {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  background: rgba(0, 0, 0, 0.75);
+  color: var(--reel-text);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+/* ── Annotation inline input ────────────────────────────────────────────── */
+.reel-annotation-input {
+  position: absolute;
+  top: -44px;
+  z-index: 25;
+  display: flex;
+  gap: 4px;
+}
+.reel-annotation-input[hidden] {
+  display: none;
+}
+.reel-annotation-input input {
+  background: var(--reel-bg);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+  color: var(--reel-text);
+  font-size: 12px;
+  padding: 3px 7px;
+  outline: none;
+  width: 180px;
+}
+.reel-annotation-input input:focus {
+  border-color: var(--reel-accent);
+}
+.reel-annotation-input button {
+  padding: 3px 8px;
+  background: var(--reel-accent);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.reel-marker-overflow {
+  font-size: 10px;
+  color: var(--reel-text-muted);
+  padding: 1px 4px;
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 3px;
+}
