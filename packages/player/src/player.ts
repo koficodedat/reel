@@ -33,6 +33,7 @@ export interface PlayerStats {
   duration: number;
   speed: number;
   bufferedUntil: number;
+  startedUrl: string;
 }
 
 export type WithSessionTime<T> = T & { sessionTime: number };
@@ -469,6 +470,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
         duration,
         speed: clock.speed,
         bufferedUntil: scheduler.getBufferedUntil(),
+        startedUrl: sessionUrl,
       };
     },
 

@@ -281,6 +281,28 @@ describe('getStats()', () => {
   });
 });
 
+describe('getStats() — startedUrl', () => {
+  it('startedUrl is empty string before session-meta arrives', () => {
+    const { player } = makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    expect(player.getStats().startedUrl).toBe('');
+  });
+
+  it('startedUrl equals the url from session-meta after boot', () => {
+    const { player } = makePlayer();
+    mockWorker.simulateMessage({ type: 'ready' });
+    mockWorker.simulateMessage({
+      type: 'session-meta',
+      lastChunkIndex: 0,
+      startedAt: 1000,
+      stoppedAt: 5000,
+      url: 'https://app.example.com/dashboard',
+    });
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot], chunkIndex: 0, coveredUntilMs: 0 });
+    expect(player.getStats().startedUrl).toBe('https://app.example.com/dashboard');
+  });
+});
+
 // ── New edge-case blocks ───────────────────────────────────────────────────────
 
 describe('play() / pause() no-op guards', () => {
