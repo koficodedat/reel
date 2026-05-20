@@ -7,6 +7,9 @@ export class MCLifecycleHandler {
     this.on(document, 'visibilitychange', () => {
       if (document.hidden) buffer.flushTick();
     });
+    // Non-persisted pagehide (hard unload): flushTick() initiates a transfer to the worker
+    // via MessageChannel, but the IDB write may not complete before the process exits.
+    // This is best-effort — the SAB path uses a synchronous localStorage marker instead.
     this.on(window, 'pagehide', (e: Event) => {
       if (!(e as PageTransitionEvent).persisted) buffer.flushTick();
     });

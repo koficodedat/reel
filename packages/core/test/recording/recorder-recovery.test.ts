@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
 import { createRecorder } from '../../src/recorder.js';
 import type { Recorder } from '../../src/recorder.js';
 import { openDB, writeChunk, readSessionChunks, getLastChunkIndex } from '../../src/storage/idb.js';
@@ -54,20 +55,32 @@ async function startRecorder(w: ReturnType<typeof makeReadyWorker>) {
   return recorder;
 }
 
+// Force MC path — Node.js has SharedArrayBuffer without cross-origin isolation restrictions,
+// so resolveTransport() would otherwise return 'sab' and start the heartbeat monitor. The
+// heartbeat monitor times out against the mock worker (which doesn't respond to heartbeats),
+// causing all tests to hang for 60–130 s. Stubbing SharedArrayBuffer to undefined makes
+// resolveTransport()'s try/catch return 'message-channel' instead.
+//
+// Fresh IDB per test — the recorder's _dbPromise opens a persistent connection at construction
+// time that is never explicitly closed. vi.unstubAllGlobals() abandons that connection on the
+// per-test IDBFactory instance, so deleteDatabase on the restored global never blocks.
 beforeEach(() => {
+  vi.stubGlobal('SharedArrayBuffer', undefined);
+  vi.stubGlobal('indexedDB', new IDBFactory());
   localStorage.clear();
 });
 
 afterEach(async () => {
   if (currentRecorder && currentRecorder.getState() === 'recording') {
-    // Use discard() not stop(): stop() calls initiateStop() which waits up to stopTimeoutMs
-    // (5 s) for the mock worker to signal completion — it never does. discard() terminates
-    // the worker immediately, which is correct cleanup semantics for a test.
+    // Use discard() not stop(): stop() sends a message and waits up to stopTimeoutMs (5 s)
+    // for the mock worker to signal completion — it never does on the SAB path. discard()
+    // terminates the worker immediately, which is correct cleanup semantics for a test.
     await currentRecorder.discard().catch(() => {});
   }
   currentRecorder = null;
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase('reel');
     req.onsuccess = () => resolve();
@@ -77,11 +90,21 @@ afterEach(async () => {
 
 describe('recovery scan — fast path (no markers)', () => {
   it('does not call openDB when no sr-recovery markers exist', async () => {
+    // createRecorder() calls openDB() synchronously for _dbPromise at construction time.
+    // The spy must be installed AFTER construction so it only captures calls made during
+    // start() — specifically the recovery scan and pruning paths.
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+    currentRecorder = recorder;
+
     const idbModule = await import('../../src/storage/idb.js');
     const openDbSpy = vi.spyOn(idbModule, 'openDB');
 
-    const w = makeReadyWorker();
-    await startRecorder(w);
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
 
     // No markers → the scan's `if (recoveryKeys.length > 0)` block is skipped entirely.
     // openDB must not have been called by the recovery path.
@@ -176,13 +199,23 @@ describe('recovery scan — openDB failure', () => {
     const marker = JSON.stringify({ sessionId, startedAt: Date.now() - 5000, url: 'https://example.com', interruptedAt: Date.now(), events: [pointerEvent] });
     localStorage.setItem(`sr-recovery-${sessionId}`, marker);
 
+    // createRecorder() calls openDB() synchronously for _dbPromise. The mock must be installed
+    // AFTER construction so mockRejectedValueOnce targets the recovery scan's openDB() call
+    // inside start(), not the _dbPromise initialization.
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+    currentRecorder = recorder;
+
     const idbModule = await import('../../src/storage/idb.js');
     vi.spyOn(idbModule, 'openDB').mockRejectedValueOnce(new Error('IDB unavailable'));
 
-    const w = makeReadyWorker();
-    await startRecorder(w);
+    const startP = recorder.start();
+    w.dispatchReady();
+    await startP;
 
-    // Marker must still be present — openDB failed so removeItem was never called
+    // Marker must still be present — openDB failed so the recovery block exited early
     expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBe(marker);
   });
 });
@@ -212,7 +245,8 @@ describe('recovery scan — multiple markers', () => {
 
 describe('recovery scan — transport path independence', () => {
   it('runs on MC transport (message-channel) path', async () => {
-    // jsdom resolves to 'message-channel' by default — make this explicit via spy
+    // MC path is already forced by the beforeEach SharedArrayBuffer stub. This spy makes
+    // the intent explicit and documents that the recovery scan is path-independent.
     const detectModule = await import('../../src/transport/detect.js');
     const transportSpy = vi.spyOn(detectModule, 'resolveTransport').mockReturnValue('message-channel');
 
@@ -232,10 +266,9 @@ describe('recovery scan — transport path independence', () => {
 
     transportSpy.mockRestore();
   });
-  // Note: the SAB path is structurally guaranteed — the recovery scan runs before
-  // any transport-specific branching in createRecorder, so it executes on both paths.
-  // SharedArrayBuffer is unavailable in jsdom without COOP headers, so the SAB path
-  // cannot be exercised here without heavy infrastructure mocking.
+  // The recovery scan runs after transport selection in recorder.ts, so it executes on
+  // both paths. The SAB path is not exercised here because the heartbeat monitor would
+  // time out against the mock worker — that path requires a full worker implementation.
 });
 
 describe('recovery scan — locked-down removeItem', () => {

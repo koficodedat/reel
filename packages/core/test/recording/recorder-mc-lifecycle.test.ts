@@ -23,6 +23,24 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+function captureBuffer(setup: (buf: MCBuffer) => void): void {
+  const orig = MCLifecycleHandler.prototype.install;
+  vi.spyOn(MCLifecycleHandler.prototype, 'install').mockImplementation(function(
+    this: MCLifecycleHandler, buf: MCBuffer,
+  ) {
+    setup(buf);
+    orig.call(this, buf);
+  });
+}
+
+function dispatchPagehide(persisted: boolean): void {
+  window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted }));
+}
+
+function dispatchPageshow(persisted: boolean): void {
+  window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
+}
+
 function makeReadyWorker() {
   const w = {
     terminate: vi.fn(),
@@ -92,68 +110,80 @@ describe('MCLifecycleHandler — recorder integration', () => {
   });
 
   it('visibilitychange (hidden) calls flushTick on the MC buffer while recording', async () => {
-    let capturedBuffer: MCBuffer | null = null;
-    const orig = MCLifecycleHandler.prototype.install;
-    vi.spyOn(MCLifecycleHandler.prototype, 'install').mockImplementation(function(
-      this: MCLifecycleHandler, buf: MCBuffer,
-    ) {
-      capturedBuffer = buf;
-      orig.call(this, buf);
-    });
-
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
     const w = makeReadyWorker();
     await startRecorder(w);
-    expect(capturedBuffer).not.toBeNull();
+    expect(buf).not.toBeNull();
 
-    const flushSpy = vi.spyOn(capturedBuffer!, 'flushTick');
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
+    expect(flushSpy).toHaveBeenCalledOnce();
+  });
 
+  it('pagehide (non-persisted) calls flushTick on the MC buffer while recording', async () => {
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
+    const w = makeReadyWorker();
+    await startRecorder(w);
+    expect(buf).not.toBeNull();
+
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
+    dispatchPagehide(false);
+    expect(flushSpy).toHaveBeenCalledOnce();
+  });
+
+  it('pagehide (persisted / bfcache freeze) does NOT call flushTick while recording', async () => {
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
+    const w = makeReadyWorker();
+    await startRecorder(w);
+    expect(buf).not.toBeNull();
+
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
+    dispatchPagehide(true);
+    expect(flushSpy).not.toHaveBeenCalled();
+  });
+
+  it('pageshow (persisted / bfcache restore) calls flushTick on the MC buffer while recording', async () => {
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
+    const w = makeReadyWorker();
+    await startRecorder(w);
+    expect(buf).not.toBeNull();
+
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
+    dispatchPageshow(true);
     expect(flushSpy).toHaveBeenCalledOnce();
   });
 
   it('visibilitychange does NOT call flushTick after recorder.stop()', async () => {
-    let capturedBuffer: MCBuffer | null = null;
-    const orig = MCLifecycleHandler.prototype.install;
-    vi.spyOn(MCLifecycleHandler.prototype, 'install').mockImplementation(function(
-      this: MCLifecycleHandler, buf: MCBuffer,
-    ) {
-      capturedBuffer = buf;
-      orig.call(this, buf);
-    });
-
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
     const w = makeReadyWorker();
     const recorder = await startRecorder(w);
     await recorder.stop();
     currentRecorder = null;
 
-    // Set up spy AFTER stop — the stop flush has already run, we check post-stop behavior
-    const flushSpy = vi.spyOn(capturedBuffer!, 'flushTick');
+    // Spy installed AFTER stop — the stop flush has already fired; this checks post-stop silence
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
-
     expect(flushSpy).not.toHaveBeenCalled();
   });
 
   it('visibilitychange does NOT call flushTick after recorder.discard()', async () => {
-    let capturedBuffer: MCBuffer | null = null;
-    const orig = MCLifecycleHandler.prototype.install;
-    vi.spyOn(MCLifecycleHandler.prototype, 'install').mockImplementation(function(
-      this: MCLifecycleHandler, buf: MCBuffer,
-    ) {
-      capturedBuffer = buf;
-      orig.call(this, buf);
-    });
-
+    let buf: MCBuffer | null = null;
+    captureBuffer(b => { buf = b; });
     const w = makeReadyWorker();
     const recorder = await startRecorder(w);
     await recorder.discard();
     currentRecorder = null;
 
-    const flushSpy = vi.spyOn(capturedBuffer!, 'flushTick');
+    const flushSpy = vi.spyOn(buf!, 'flushTick');
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
-
     expect(flushSpy).not.toHaveBeenCalled();
   });
 
