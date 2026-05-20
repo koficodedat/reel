@@ -1891,44 +1891,44 @@ Additions:
 - [ ] `captureEventsAt: 'both'` — listeners on document AND window
 
 **Storage & API (Phase 1 subset; remainder in Phase 4):**
-- [ ] Binary format v1 (`format_version` in header; `sdk_feature_flags` bitmap)
-- [ ] IndexedDB driver: basic CRUD (no atomic compaction yet — deferred to Phase 4)
-- [ ] Flattened metadata indexes + `session_meta` companion store
-- [ ] Session manager (start, stop, pause/resume, list, delete, expiry)
-- [ ] `recorder.start()` full startup sequence + race condition handling per state machine
-- [ ] `recorder.stop()` full sequence (drain Worker, terminate on timeout, finalize header)
-- [ ] `recorder.discard()` for LOCAL storage only (remote `DELETE` deferred to Phase 4)
-- [ ] `recorder.getStats()` synchronous + `on('stats')` periodic (with `*CheckedAt` freshness fields)
-- [ ] Recorder lifecycle events: all per §11.3
-- [ ] Log levels with `setLogLevel`
-- [ ] `addMetadata` lifecycle per state machine
-- [ ] State machine implementation (per §11.1.2 transition table)
-- [ ] SSR-safe import: `NoOpRecorder` for Node contexts (per §11.8)
+- [ ] Binary format v1 (`format_version` in header; `sdk_feature_flags` bitmap) — format_version=0x01 ✓; `sdk_feature_flags` field not yet added
+- [x] IndexedDB driver: basic CRUD (no atomic compaction yet — deferred to Phase 4) — Phase 1.6
+- [ ] Flattened metadata indexes + `session_meta` companion store — only `sessions` + `chunks` stores exist; `session_meta` not created
+- [ ] Session manager (start, stop, pause/resume, list, delete, expiry) — start/stop/list/delete/expiry ✓; pause/resume not implemented (deferred)
+- [x] `recorder.start()` full startup sequence + race condition handling per state machine — Phase 1.1–1.8
+- [x] `recorder.stop()` full sequence (drain Worker, terminate on timeout, finalize header) — Phase 1.1–1.8
+- [x] `recorder.discard()` for LOCAL storage only (remote `DELETE` deferred to Phase 4) — Phase 1.1
+- [ ] `recorder.getStats()` synchronous + `on('stats')` periodic (with `*CheckedAt` freshness fields) — getStats() + statsTimer ✓; `storageQuotaUsed/Total/CheckedAt` always null — Phase 1.16
+- [ ] Recorder lifecycle events: all per §11.3 — `stop`, `discarded`, `stats`, `error`, `upload-error` ✓; `start`, `log` events not emitted — Phase 1.16
+- [ ] Log levels with `setLogLevel` — stores value only; no logger reads it, `on('log')` never fires — Phase 1.16
+- [ ] `addMetadata` lifecycle per state machine — state guard ✓; body is a no-op, metadata never stored — Phase 1.16
+- [x] State machine implementation (per §11.1.2 transition table) — Phase 1.1
+- [x] SSR-safe import: `NoOpRecorder` for Node contexts (per §11.8) — Phase 1.1
 - [x] `pagehide` flush via ShadowBuffer drain + sendBeacon (remote) + localStorage recovery marker (local) — Phase 1.8
 - [x] `visibilitychange` Worker flush signal — MCLifecycleHandler (MC path) + UnloadHandler (SAB path) — Phase 1.15
-- [ ] On next init: scan localStorage for `sr-recovery-*` and merge into IndexedDB
+- [x] On next init: scan localStorage for `sr-recovery-*` and merge into IndexedDB — Phase 1.8
 
 **Observability Capture (Phase 1.11):**
-- [ ] `fetch` / `XHR` interception: URL, method, status code, timing; request/response body capture opt-in (off by default — bodies may contain PII/tokens)
-- [ ] URL parameter redaction applied to captured network request URLs (reuses recorder's existing redaction config)
-- [ ] `console.*` capture: log, warn, error, info, debug with timestamps and serialized arguments
-- [ ] `window.onerror` + `unhandledrejection` capture with message and stack trace
-- [ ] Sanitization config: `captureRequestBodies`, `captureResponseBodies`, `ignoreConsolePatterns` (regex array)
-- [ ] New `RecordingEvent` types: `NetworkRequestEvent`, `ConsoleEvent`, `ErrorEvent` — flow through existing SAB/MC → Worker → IDB pipeline unchanged
-- [ ] Player surfaces these as structured events available to the UI layer (timeline annotations in Phase 1.12)
+- [x] `fetch` / `XHR` interception: URL, method, status code, timing; request/response body capture opt-in (off by default — bodies may contain PII/tokens) — Phase 1.11
+- [x] URL parameter redaction applied to captured network request URLs (reuses recorder's existing redaction config) — Phase 1.11
+- [x] `console.*` capture: log, warn, error, info, debug with timestamps and serialized arguments — Phase 1.11
+- [x] `window.onerror` + `unhandledrejection` capture with message and stack trace — Phase 1.11
+- [x] Sanitization config: `captureRequestBodies`, `captureResponseBodies`, `ignoreConsolePatterns` (regex array) — Phase 1.11
+- [x] New `RecordingEvent` types: `NetworkRequestEvent`, `ConsoleEvent`, `ErrorEvent` — flow through existing SAB/MC → Worker → IDB pipeline unchanged — Phase 1.11
+- [x] Player surfaces these as structured events available to the UI layer (timeline annotations in Phase 1.12) — Phase 1.12/1.14
 
 **Replay (Phase 1.10 — engine; Phase 1.12 — UI):**
-- [ ] Replay engine: DOM replayer, event scheduler, clock (`packages/player`) — Phase 1.10
+- [x] Replay engine: DOM replayer, event scheduler, clock (`packages/player`) — Phase 1.10
 - [ ] At-least-once event dedup by `event_id` — deferred to Phase 2.x (server-side streaming); IDB key constraint makes local dedup unnecessary
-- [ ] Replay iframe: recorded-viewport sizing + letterbox; `allow-same-origin` only — Phase 1.10
-- [ ] `<base href>` applied to replay iframe — Phase 1.10
-- [ ] `SessionRef` type for forward-compatible multi-tab session grouping (Phase 4) — Phase 1.10
-- [ ] Player API: `play`, `pause`, `seek` (ms), `setSpeed`, `prefetch`, `on('buffering')` — Phase 1.10
-- [ ] Minimal player UI: play/pause/scrub + route track + pause regions + network/console/error annotations — Phase 1.12
+- [x] Replay iframe: recorded-viewport sizing + letterbox; `allow-same-origin` only — Phase 1.10
+- [ ] `<base href>` applied to replay iframe — Phase 1.10 scope; not yet implemented in iframe.ts
+- [x] `SessionRef` type for forward-compatible multi-tab session grouping (Phase 4) — Phase 1.10
+- [x] Player API: `play`, `pause`, `seek` (ms), `setSpeed`, `prefetch`, `on('buffering')` — Phase 1.10
+- [x] Minimal player UI: play/pause/scrub + route track + pause regions + network/console/error annotations — Phase 1.12/1.14
 
 **Testing & DX:**
-- [ ] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1
-- [ ] Integration test harness (Playwright); Phase 1 scenarios per §14.2
+- [x] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1 — 39+ test files across packages
+- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 4 spec files in test/tier2/
 - [ ] Concurrency test skeleton (full coverage builds incrementally across Phases 2–5)
 - [ ] Benchmark harness: DOM-heavy app + memory benchmark
 - [ ] Bundle size CI: `@session-recorder/core/lightweight` < 25KB
