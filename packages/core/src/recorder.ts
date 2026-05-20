@@ -531,8 +531,8 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       if (transport === 'sab' && header !== null && spawnResult) {
         const result = await initiateStop(header, spawnResult.worker, cfg.worker.stopTimeoutMs);
         if (result.reason === 'timeout') {
-          emit('error', new RecorderError('worker-stop-timeout'));
           log('warn', 'worker-stop-timeout', 'Worker did not stop within timeout');
+          emit('error', new RecorderError('worker-stop-timeout'));
           if (sessionId !== null) {
             try {
               const db = await openDB();
