@@ -380,15 +380,39 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           for (const key of recoveryKeys) {
             let raw: string | null = null;
             try { raw = localStorage.getItem(key); } catch { /* unavailable */ }
-            try { localStorage.removeItem(key); } catch { /* locked-down environment */ } // always remove first; no retry on IDB failure
-            if (!raw) continue;
+            if (!raw) {
+              try { localStorage.removeItem(key); } catch {}
+              continue;
+            }
+
+            // Outer: parse JSON — corrupted markers are unrecoverable; remove and skip
+            let recoveredSessionId: string;
+            let recoveredStartedAt: number;
+            let recoveredUrl: string;
+            let events: RecordingEvent[];
+            let recoveredMetadata: Record<string, unknown> | undefined;
             try {
-              const { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl, events } = JSON.parse(raw) as {
+              ({
+                sessionId: recoveredSessionId,
+                startedAt: recoveredStartedAt,
+                url: recoveredUrl,
+                events,
+                metadata: recoveredMetadata,
+              } = JSON.parse(raw) as {
                 sessionId: string;
                 startedAt: number;
                 url: string;
                 events: RecordingEvent[];
-              };
+                metadata?: Record<string, unknown>;
+              });
+            } catch {
+              // Corrupted JSON — marker is unrecoverable; remove it
+              try { localStorage.removeItem(key); } catch {}
+              continue;
+            }
+
+            // Inner: IDB writes — keep marker on failure so next start() retries
+            try {
               const lastIndex = await getLastChunkIndex(recoveryDb, recoveredSessionId);
               const nextIndex = lastIndex + 1;
               const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
@@ -400,7 +424,20 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
               if (typeof recoveredStartedAt === 'number') {
                 await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '' }).catch(() => {});
               }
-            } catch { /* corrupted JSON or IDB failure — key already removed */ }
+              if (
+                recoveredMetadata &&
+                typeof recoveredMetadata === 'object' &&
+                !Array.isArray(recoveredMetadata) &&
+                Object.keys(recoveredMetadata).length > 0
+              ) {
+                await updateSessionMetadata(recoveryDb, recoveredSessionId, recoveredMetadata).catch(() => {});
+              }
+              log('info', 'recovery-scan', 'Recovered session from localStorage marker', { recoveredSessionId });
+              try { localStorage.removeItem(key); } catch {}
+            } catch {
+              // IDB write failed — leave marker in localStorage for retry on next start
+              log('warn', 'recovery-idb-failed', 'Recovery IDB write failed; marker retained for next start');
+            }
           }
           recoveryDb.close();
         }

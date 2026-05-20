@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { createRecorder } from '../../src/recorder.js';
-import type { Recorder } from '../../src/recorder.js';
-import { openDB, writeChunk, readSessionChunks, getLastChunkIndex } from '../../src/storage/idb.js';
+import type { Recorder, LogEvent } from '../../src/recorder.js';
+import { openDB, writeChunk, readSessionChunks, getLastChunkIndex, getSession } from '../../src/storage/idb.js';
 import { encode } from '../../src/transport/codec.js';
 import { PAYLOAD_OFFSET } from '../../src/transport/sab-constants.js';
 import type { PointerEvent_ } from '../../src/recording/events.js';
@@ -284,5 +284,141 @@ describe('recovery scan — locked-down removeItem', () => {
 
     const w = makeReadyWorker();
     await expect(startRecorder(w)).resolves.toMatchObject({ start: expect.any(Function) });
+  });
+});
+
+describe('recovery scan — metadata written to IDB', () => {
+  it('writes recoveredMetadata to IDB session record when present in marker', async () => {
+    const sessionId = 'meta-recovery-sess';
+    const marker = JSON.stringify({
+      sessionId, startedAt: Date.now() - 5000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+      metadata: { env: 'prod', build: '1.2.3' },
+    });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    const db = await openDB();
+    const session = await (await import('../../src/storage/idb.js')).getSession(db, sessionId);
+    db.close();
+
+    expect(session?.metadata).toEqual({ env: 'prod', build: '1.2.3' });
+    expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBeNull();
+  });
+
+  it('does not call updateSessionMetadata when metadata field is absent from marker', async () => {
+    const sessionId = 'no-meta-recovery-sess';
+    const marker = JSON.stringify({
+      sessionId, startedAt: Date.now() - 5000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+    });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const idbModule = await import('../../src/storage/idb.js');
+    const updateSpy = vi.spyOn(idbModule, 'updateSessionMetadata');
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    updateSpy.mockRestore();
+  });
+
+  it('does not call updateSessionMetadata when metadata is an empty object', async () => {
+    const sessionId = 'empty-meta-sess';
+    const marker = JSON.stringify({
+      sessionId, startedAt: Date.now() - 5000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+      metadata: {},
+    });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const idbModule = await import('../../src/storage/idb.js');
+    const updateSpy = vi.spyOn(idbModule, 'updateSessionMetadata');
+
+    const w = makeReadyWorker();
+    await startRecorder(w);
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    updateSpy.mockRestore();
+  });
+});
+
+describe('recovery scan — nested try-catch + log sites', () => {
+  it('emits recovery-scan log on successful recovery', async () => {
+    const sessionId = 'log-recovery-sess';
+    const marker = JSON.stringify({
+      sessionId, startedAt: Date.now() - 5000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+    });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const logs: LogEvent[] = [];
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+      logLevel: 'debug',
+    });
+    currentRecorder = recorder;
+    recorder.on('log', e => logs.push(e));
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    expect(logs.find(l => l.type === 'recovery-scan')).toMatchObject({
+      level: 'info',
+      type: 'recovery-scan',
+      context: { recoveredSessionId: sessionId },
+    });
+  });
+
+  it('leaves marker in localStorage and emits recovery-idb-failed when IDB write fails', async () => {
+    const sessionId = 'idb-fail-recovery-sess';
+    const marker = JSON.stringify({
+      sessionId, startedAt: Date.now() - 5000, url: 'https://example.com',
+      interruptedAt: Date.now(), events: [pointerEvent],
+    });
+    localStorage.setItem(`sr-recovery-${sessionId}`, marker);
+
+    const idbModule = await import('../../src/storage/idb.js');
+    vi.spyOn(idbModule, 'writeChunk').mockRejectedValueOnce(new Error('IDB write failed'));
+
+    const logs: LogEvent[] = [];
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+    currentRecorder = recorder;
+    recorder.on('log', e => logs.push(e));
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    // Marker must still be present — IDB failed so it retries on next start
+    expect(localStorage.getItem(`sr-recovery-${sessionId}`)).toBe(marker);
+    expect(logs.find(l => l.type === 'recovery-idb-failed')).toMatchObject({
+      level: 'warn',
+      type: 'recovery-idb-failed',
+    });
+  });
+
+  it('removes corrupted JSON marker silently (no recovery-idb-failed log)', async () => {
+    localStorage.setItem('sr-recovery-corrupt', 'not-valid-json{{');
+
+    const logs: LogEvent[] = [];
+    const w = makeReadyWorker();
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+    });
+    currentRecorder = recorder;
+    recorder.on('log', e => logs.push(e));
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    expect(localStorage.getItem('sr-recovery-corrupt')).toBeNull();
+    expect(logs.find(l => l.type === 'recovery-idb-failed')).toBeUndefined();
   });
 });
