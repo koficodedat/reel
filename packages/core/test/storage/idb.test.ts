@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions, getLastChunkIndex, setShareUrl, getSession } from '../../src/storage/idb.js';
+import { openDB, writeChunk, upsertSession, readSessionChunks, listSessions, getLastChunkIndex, setShareUrl, getSession, updateSessionMetadata } from '../../src/storage/idb.js';
 import type { SessionHeader } from '../../src/storage/idb.js';
 
 let db: IDBDatabase;
@@ -144,5 +144,39 @@ describe('SessionHeader shareUrl field', () => {
     await upsertSession(db, { sessionId: 'old-sess', startedAt: 1000, url: 'https://d.com' });
     const record = await getSession(db, 'old-sess');
     expect(record?.shareUrl).toBeUndefined();
+  });
+});
+
+describe('updateSessionMetadata', () => {
+  it('writes metadata onto an existing session record', async () => {
+    await upsertSession(db, { sessionId: 'sess-meta-1', startedAt: 1000, url: 'https://example.com', stoppedAt: 2000 });
+    await updateSessionMetadata(db, 'sess-meta-1', { env: 'prod', build: '1.0.0' });
+
+    const session = await getSession(db, 'sess-meta-1');
+    expect(session?.metadata).toEqual({ env: 'prod', build: '1.0.0' });
+  });
+
+  it('preserves stoppedAt and other existing fields when writing metadata', async () => {
+    await upsertSession(db, { sessionId: 'sess-meta-2', startedAt: 1000, url: 'https://example.com', stoppedAt: 9999 });
+    await updateSessionMetadata(db, 'sess-meta-2', { key: 'val' });
+
+    const session = await getSession(db, 'sess-meta-2');
+    expect(session?.stoppedAt).toBe(9999);
+    expect(session?.url).toBe('https://example.com');
+    expect(session?.metadata).toEqual({ key: 'val' });
+  });
+
+  it('silently resolves without writing when session does not exist', async () => {
+    await expect(updateSessionMetadata(db, 'nonexistent', { key: 'val' })).resolves.toBeUndefined();
+    expect(await getSession(db, 'nonexistent')).toBeUndefined();
+  });
+
+  it('overwrites the entire metadata object on a second call', async () => {
+    await upsertSession(db, { sessionId: 'sess-meta-3', startedAt: 1000, url: 'https://example.com' });
+    await updateSessionMetadata(db, 'sess-meta-3', { env: 'prod' });
+    await updateSessionMetadata(db, 'sess-meta-3', { env: 'staging' });
+
+    const session = await getSession(db, 'sess-meta-3');
+    expect(session?.metadata).toEqual({ env: 'staging' });
   });
 });

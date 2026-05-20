@@ -4,6 +4,7 @@ export interface SessionHeader {
   url:        string;
   stoppedAt?: number;
   shareUrl?:  string; // written after successful upload; undefined if server returned no shareUrl
+  metadata?:  Record<string, unknown>; // arbitrary caller-supplied key/value pairs; written via updateSessionMetadata
 }
 
 const DB_NAME = 'reel';
@@ -192,4 +193,26 @@ export async function deleteExpiredSessions(
   for (const session of all) {
     if (session.startedAt < cutoff) await deleteSession(db, session.sessionId);
   }
+}
+
+export function updateSessionMetadata(
+  db: IDBDatabase,
+  sessionId: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('sessions', 'readwrite');
+    const store = tx.objectStore('sessions');
+    const req = store.get(sessionId);
+    req.onsuccess = () => {
+      const record = req.result as SessionHeader | undefined;
+      if (!record) return; // silently skip — record doesn't exist yet
+      const putReq = store.put({ ...record, metadata });
+      putReq.onerror = () => {}; // suppress unhandled IDBRequest error event; transaction aborts cleanly
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
 }
