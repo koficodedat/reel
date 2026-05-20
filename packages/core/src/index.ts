@@ -1,5 +1,5 @@
 export { createRecorder } from './recorder.js';
-export type { Recorder, RecorderState, RecorderStats, UploadErrorEvent } from './recorder.js';
+export type { Recorder, RecorderState, RecorderStats, UploadErrorEvent, LogEvent } from './recorder.js';
 export type { UploadResult } from '@reel/session';
 export { UploadError } from '@reel/session';
 export { RecorderError } from './errors.js';
