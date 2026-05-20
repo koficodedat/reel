@@ -21,7 +21,7 @@ import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { MCLifecycleHandler } from './recording/mc-lifecycle.js';
 import { encode } from './transport/codec.js';
-import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, readSessionChunks, setShareUrl } from './storage/idb.js';
+import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, readSessionChunks, setShareUrl, updateSessionMetadata } from './storage/idb.js';
 import {
   assembleReelFile, uploadReelFile, UploadError,
   type UploadResult,
@@ -527,6 +527,12 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         // EventStore.close() in the worker writes stoppedAt — recorder does not call finalizeSession.
       } else if (spawnResult) {
         spawnResult.worker.terminate();
+      }
+      if (sessionId !== null && Object.keys(metadata).length > 0) {
+        const db = await _dbPromise;
+        if (db !== null) {
+          await updateSessionMetadata(db, sessionId, metadata).catch(() => {});
+        }
       }
       stoppedAt = Date.now();
       state = 'stopped';

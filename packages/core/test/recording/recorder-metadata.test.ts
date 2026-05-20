@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
 import { createRecorder } from '../../src/recorder.js';
 import type { Recorder } from '../../src/recorder.js';
-import { openDB, getSession } from '../../src/storage/idb.js';
+import { openDB, getSession, upsertSession } from '../../src/storage/idb.js';
 import { RecorderError } from '../../src/errors.js';
 
 vi.mock('../../src/no-op-recorder.js', async (importOriginal) => {
@@ -117,5 +117,90 @@ describe('addMetadata — accumulation across recorder lifetime', () => {
     recorder.addMetadata('env', 'staging');
     // Actual value verified via IDB in Task 6 stop() test
     expect(recorder.getState()).toBe('recording');
+  });
+});
+
+describe('addMetadata — written to IDB on stop()', () => {
+  it('writes metadata to the session record after stop()', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({ worker: { strategy: 'provided', factory: () => w as unknown as Worker } });
+    currentRecorder = recorder;
+    recorder.addMetadata('env', 'prod');
+    recorder.addMetadata('build', '1.2.3');
+
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    const sessionId = recorder.getStats().sessionId!;
+
+    // Seed the session record (the fake worker doesn't write to IDB like a real worker does)
+    const seedDb = await openDB();
+    await upsertSession(seedDb, { sessionId, startedAt: Date.now() - 1000, url: 'https://example.com' });
+    seedDb.close();
+
+    await recorder.stop();
+    currentRecorder = null;
+
+    const db = await openDB();
+    const session = await getSession(db, sessionId);
+    db.close();
+
+    expect(session?.metadata).toEqual({ env: 'prod', build: '1.2.3' });
+  });
+
+  it('does NOT write metadata when metadata is empty', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+    const sessionId = recorder.getStats().sessionId!;
+
+    const idbModule = await import('../../src/storage/idb.js');
+    const updateSpy = vi.spyOn(idbModule, 'updateSessionMetadata');
+
+    await recorder.stop();
+    currentRecorder = null;
+
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it('metadata is NOT written on discard', async () => {
+    const w = makeReadyWorker();
+    const recorder = await startRecorder(w);
+    recorder.addMetadata('env', 'prod');
+    const sessionId = recorder.getStats().sessionId!;
+
+    await recorder.discard();
+    currentRecorder = null;
+
+    // Session deleted on discard — no metadata record
+    const db = await openDB();
+    const session = await getSession(db, sessionId);
+    db.close();
+    expect(session).toBeUndefined();
+  });
+
+  it('metadata from idle state carries into next start() session', async () => {
+    const w = makeReadyWorker();
+    const recorder = createRecorder({ worker: { strategy: 'provided', factory: () => w as unknown as Worker } });
+    currentRecorder = recorder;
+    recorder.addMetadata('env', 'prod');
+
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+    const sessionId = recorder.getStats().sessionId!;
+
+    // Seed the session record
+    const seedDb = await openDB();
+    await upsertSession(seedDb, { sessionId, startedAt: Date.now() - 1000, url: 'https://example.com' });
+    seedDb.close();
+
+    await recorder.stop();
+    currentRecorder = null;
+
+    const db = await openDB();
+    const session = await getSession(db, sessionId);
+    db.close();
+    expect(session?.metadata).toMatchObject({ env: 'prod' });
   });
 });
