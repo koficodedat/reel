@@ -450,6 +450,56 @@ describe('buffering transitions', () => {
   });
 });
 
+describe('seekInProgress', () => {
+  beforeEach(() => {
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(() => {
+      mockWorker = new MockWorker();
+      return mockWorker;
+    }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('does not emit player events for events replayed during seek', async () => {
+    const { player } = makePlayer();
+    bootPlayer(player);
+    const handler = vi.fn();
+    player.on('network-request', handler);
+
+    const netEvent: RecordingEvent = {
+      type: 'network-request', method: 'GET', url: '/api', status: 200, ts: 100, durationMs: 10,
+    };
+    const seekPromise = player.seek(5000);
+    mockWorker.simulateMessage({ type: 'events', events: [snapshot, netEvent], chunkIndex: 1, coveredUntilMs: 0 });
+    mockWorker.simulateMessage({ type: 'exhausted' });
+    await seekPromise;
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('emitted network-request events carry a sessionTime number field', () => {
+    const rafQueue: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { rafQueue.push(cb); return 0; });
+
+    const { player } = makePlayer();
+    bootPlayer(player);
+
+    const received: Array<{ sessionTime?: unknown }> = [];
+    player.on('network-request', (e) => received.push(e as unknown as { sessionTime?: unknown }));
+
+    const netEv: RecordingEvent = {
+      type: 'network-request', method: 'GET', url: '/data', status: 200, ts: 500, durationMs: 5,
+    };
+    // Push the event at coveredUntilMs 500 so scheduler has it queued
+    mockWorker.simulateMessage({ type: 'events', events: [netEv], chunkIndex: 1, coveredUntilMs: 500 });
+    player.play();
+    rafQueue.shift()?.();
+
+    expect(received).toHaveLength(1);
+    expect(typeof received[0]!.sessionTime).toBe('number');
+    // sessionTime is clock-relative (0 at start), not the raw absolute ts (500)
+    expect(received[0]!.sessionTime).not.toBe(500);
+  });
+});
+
 describe('player — observability event forwarding', () => {
   let player: Player;
   let rafQueue: Array<() => void>;

@@ -67,6 +67,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
   let t0: number | null = null;
   let duration = 0;
   let sessionUrl = '';
+  let seekInProgress = false;
 
   const { iframe, destroy: destroyIframe } =
     createIframe(container, config.ResizeObserverCtor);
@@ -126,11 +127,26 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     iframe,
     container,
     ResizeObserverCtor: config.ResizeObserverCtor,
-    onNavigation(url, method) { emit('navigation', { url, method }); },
-    onNetworkRequest(event) { emit('network-request', event); },
-    onConsole(event)        { emit('console', event); },
-    onAppError(event)       { emit('app-error', event); }, // recorded as 'error'; surfaced as 'app-error' to avoid collision with internal player failures
-    onCustom(event)         { emit('custom', event); },
+    onNavigation(url, method) {
+      if (seekInProgress) return;
+      emit('navigation', { url, method, sessionTime: clock.getTime() });
+    },
+    onNetworkRequest(event) {
+      if (seekInProgress) return;
+      emit('network-request', { ...event, sessionTime: clock.getTime() });
+    },
+    onConsole(event) {
+      if (seekInProgress) return;
+      emit('console', { ...event, sessionTime: clock.getTime() });
+    },
+    onAppError(event) {
+      if (seekInProgress) return;
+      emit('app-error', { ...event, sessionTime: clock.getTime() }); // recorded as 'error'; surfaced as 'app-error' to avoid collision with internal player failures
+    },
+    onCustom(event) {
+      if (seekInProgress) return;
+      emit('custom', { ...event, sessionTime: clock.getTime() });
+    },
   });
 
   // ── Worker ────────────────────────────────────────────────────────────────────
@@ -313,10 +329,12 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           cancelSeek = null;
           setHandler(mainHandler);
           const ordered = applyCoalesceOrder(coalesce);
+          seekInProgress = true;
           for (const ev of ordered) {
             try {
               replayer.apply(ev, sessionUrl);
             } catch (err) {
+              seekInProgress = false;
               setState('error');
               const error = err instanceof Error ? err : new Error(String(err));
               emit('error', error);
@@ -324,6 +342,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
               return;
             }
           }
+          seekInProgress = false;
           clock.setTime(ms);
           scheduler.reset();
           setState('ready');
