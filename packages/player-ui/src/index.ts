@@ -18,17 +18,31 @@ import type { KeyboardHandle } from './keyboard.js';
 
 export type { SessionRef };
 
+/** Configuration for {@link createPlayerUI}. */
 export interface PlayerUIConfig {
+  /** Session reference obtained from `@reel/session` or a stored export. */
   session: SessionRef;
+  /** Number of chunks to prefetch ahead of the playhead. Default: 2. */
   prefetchChunks?: number;
+  /** Initial playback speed multiplier. Default: 1. */
   speed?: number;
+  /** Initial dock position for the event panel. Default: `'right'`. */
   defaultDock?: 'left' | 'right' | 'bottom';
+  /** ResizeObserver constructor — injectable for tests and SSR environments. */
   ResizeObserverCtor?: typeof ResizeObserver;
 }
 
+/** Handle returned by {@link createPlayerUI}. Call `destroy()` to release all resources. */
 export interface PlayerUI {
   destroy(): void;
 }
+
+/**
+ * Mount the Reel session player into `container`.
+ *
+ * The container must have a non-zero size; the player fills it 100%.
+ * Throws synchronously if the container already has a player mounted.
+ */
 
 export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): PlayerUI {
   // Multiple-instance guard
@@ -174,13 +188,26 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
 
   // ── Display loop ────────────────────────────────────────────────────────────
   function startLoop(): void {
+    // Prev-value sentinels: undefined means "not yet seen", so first frame always updates.
+    let prevTime: number | undefined;
+    let prevDuration: number | undefined;
+    let prevPending: number | null | undefined;
     function loop(): void {
       const stats = player.getStats();
       duration = stats.duration;
-      bottomBar.setCurrentTime(stats.currentTime);
-      bottomBar.setDuration(stats.duration);
-      timeline.updatePosition(stats.currentTime, stats.duration, pendingSeekMs);
-      if (stats.duration > 0) markerLane.onDurationReady(stats.duration);
+      const ct = stats.currentTime;
+      const dur = stats.duration;
+      const pending = pendingSeekMs;
+      if (ct !== prevTime || dur !== prevDuration || pending !== prevPending) {
+        const durationChanged = dur !== prevDuration;
+        prevTime = ct;
+        prevDuration = dur;
+        prevPending = pending;
+        bottomBar.setCurrentTime(ct);
+        bottomBar.setDuration(dur);
+        timeline.updatePosition(ct, dur, pending);
+        if (durationChanged && dur > 0) markerLane.onDurationReady(dur);
+      }
       rafHandle = requestAnimationFrame(loop);
     }
     rafHandle = requestAnimationFrame(loop);
@@ -309,6 +336,8 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
     unsubscribePlayer(player);
     stopLoop();
     player.destroy();
+    // Reset play state so the new player starts in the correct paused state
+    isPlaying = false;
 
     tabViews.clear();
     markerLane.clearMarkers();
@@ -322,8 +351,11 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
+  let destroyed = false;
   return {
     destroy(): void {
+      if (destroyed) return;
+      destroyed = true;
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       keyboardHandle.destroy();

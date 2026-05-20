@@ -61,7 +61,9 @@ export function buildInlineInput(
         };
         removeCurrentInput();
         onSave(ann);
-        void store.save(ann);
+        void store.save(ann).catch((err: unknown) => {
+          console.warn('[reel] annotation save failed:', err);
+        });
       }
     }
 

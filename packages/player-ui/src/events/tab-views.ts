@@ -35,6 +35,10 @@ export function buildTabViews(
   const rows: Record<TabId, RowData[]> = { network: [], console: [], events: [], notes: [] };
   const spacerAbove: Record<TabId, HTMLElement> = {} as Record<TabId, HTMLElement>;
   const spacerBelow: Record<TabId, HTMLElement> = {} as Record<TabId, HTMLElement>;
+  // Track which row elements are currently in the DOM to avoid querySelectorAll on every scroll
+  const renderedEls: Record<TabId, Map<string, HTMLElement>> = {
+    network: new Map(), console: new Map(), events: new Map(), notes: new Map(),
+  };
 
   const scrollHandlers: Record<TabId, () => void> = {} as Record<TabId, () => void>;
 
@@ -59,22 +63,24 @@ export function buildTabViews(
     spacerAbove[tab]!.style.height = `${aboveHeight}px`;
     spacerBelow[tab]!.style.height = `${belowHeight}px`;
 
-    // Remove rows not in visible set
-    const visibleIds = new Set(visible.map(r => r.id));
-    container.querySelectorAll<HTMLElement>('.reel-row').forEach(el => {
-      if (!visibleIds.has(el.dataset['rowId'] ?? '')) el.remove();
-    });
+    const rendered = renderedEls[tab];
+    const visibleSet = new Set(visible.map(r => r.id));
 
-    // Append missing visible rows in order
-    const renderedIds = new Set<string>(
-      Array.from(container.querySelectorAll<HTMLElement>('.reel-row'))
-        .map(el => el.dataset['rowId'] ?? '')
-    );
+    // Remove rows that have scrolled out of the window
+    for (const [id, el] of rendered) {
+      if (!visibleSet.has(id)) {
+        el.remove();
+        rendered.delete(id);
+      }
+    }
+
+    // Insert rows that have scrolled into the window
     for (const row of visible) {
-      if (renderedIds.has(row.id)) continue;
+      if (rendered.has(row.id)) continue;
       row.el.dataset['rowId'] = row.id;
       row.el.classList.add('reel-row');
       container.insertBefore(row.el, spacerBelow[tab]!);
+      rendered.set(row.id, row.el);
     }
   }
 
@@ -91,7 +97,8 @@ export function buildTabViews(
     clear(): void {
       for (const tab of ['network', 'console', 'events'] as TabId[]) {
         rows[tab].length = 0;
-        contents[tab].querySelectorAll('.reel-row').forEach(el => el.remove());
+        for (const el of renderedEls[tab].values()) el.remove();
+        renderedEls[tab].clear();
         spacerAbove[tab]!.style.height = '0px';
         spacerBelow[tab]!.style.height = '0px';
       }

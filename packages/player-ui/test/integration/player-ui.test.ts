@@ -385,4 +385,58 @@ describe('createPlayerUI', () => {
     expect(bar.destroy).toHaveBeenCalledOnce();
     expect(tl.destroy).toHaveBeenCalledOnce();
   });
+
+  // ── Page lifecycle ─────────────────────────────────────────────────────────
+
+  it('destroy() is idempotent — calling twice does not throw or double-cleanup', () => {
+    const container = makeContainer();
+    const ui = createPlayerUI(container, makeConfig());
+    ui.destroy();
+    expect(() => ui.destroy()).not.toThrow();
+    // player.destroy should only have been called once
+    expect(mockPlayerInstance.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('pageshow with persisted=true restarts the RAF loop', () => {
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+    const rafCallsBefore = (requestAnimationFrame as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+
+    // stopLoop cancels then startLoop re-queues
+    expect(cancelAnimationFrame).toHaveBeenCalled();
+    expect((requestAnimationFrame as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(rafCallsBefore);
+  });
+
+  it('pageshow with persisted=false does not restart the RAF loop', () => {
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+    const rafCallsBefore = (requestAnimationFrame as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }));
+
+    expect((requestAnimationFrame as ReturnType<typeof vi.fn>).mock.calls.length).toBe(rafCallsBefore);
+  });
+
+  it('visibilitychange to hidden calls player.pause()', () => {
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(mockPlayerInstance.pause).toHaveBeenCalled();
+  });
+
+  it('destroy() removes visibilitychange listener — pause not called after destroy', () => {
+    const container = makeContainer();
+    const ui = createPlayerUI(container, makeConfig());
+    ui.destroy();
+
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(mockPlayerInstance.pause).not.toHaveBeenCalled();
+  });
 });

@@ -17,8 +17,15 @@ const DB_VERSION = 1;
 const STORE_NAME = 'annotations';
 const INDEX_NAME = 'sessionId';
 
+const OPEN_TIMEOUT_MS = 5000;
+
 function openIDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`reel-annotations: IDB open timed out after ${OPEN_TIMEOUT_MS}ms`)),
+      OPEN_TIMEOUT_MS,
+    );
+
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
     request.onupgradeneeded = (event: IDBVersionChangeEvent) => {
@@ -31,10 +38,12 @@ function openIDB(): Promise<IDBDatabase> {
     };
 
     request.onsuccess = (event: Event) => {
+      clearTimeout(timer);
       resolve((event.target as IDBOpenDBRequest).result);
     };
 
     request.onerror = (event: Event) => {
+      clearTimeout(timer);
       reject((event.target as IDBOpenDBRequest).error);
     };
   });
