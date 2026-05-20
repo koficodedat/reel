@@ -19,6 +19,7 @@ import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config
 import { installRecording, uninstallRecording } from './recording/index.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
+import { MCLifecycleHandler } from './recording/mc-lifecycle.js';
 import { encode } from './transport/codec.js';
 import { openDB, getLastChunkIndex, writeChunk, upsertSession, deleteSession, finalizeSession, deleteExpiredSessions, getSession, readSessionChunks, setShareUrl } from './storage/idb.js';
 import {
@@ -106,6 +107,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let discardPromise: Promise<void> | null = null;
   let shadowBuffer: ShadowBuffer | null = null;
   let unloadHandler: UnloadHandler | null = null;
+  let mcLifecycleHandler: MCLifecycleHandler | null = null;
   let isRespawning = false;
   let statsTimer: ReturnType<typeof setInterval> | null = null;
   let respawnCount = 0;
@@ -322,6 +324,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
         // Periodic flush to ensure events reach IDB even when batch stays below threshold.
         mcFlushTimer = setInterval(() => mcBuffer?.flushTick(), 100);
+
+        if (typeof document !== 'undefined') {
+          mcLifecycleHandler = new MCLifecycleHandler();
+          mcLifecycleHandler.install(mcBuffer);
+        }
       }
 
       // ── Recovery scan (runs on both SAB and MC paths) ────────────────────
@@ -415,6 +422,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (statsTimer !== null) { clearInterval(statsTimer); statsTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // synchronous; removes pagehide/visibilitychange listeners
+    mcLifecycleHandler?.uninstall();
     shadowBuffer?.dispose();      // synchronous; removes from globalDispatchers
     uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
@@ -503,6 +511,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (mcFlushTimer !== null) { clearInterval(mcFlushTimer); mcFlushTimer = null; }
     heartbeatMonitor?.stop();
     unloadHandler?.uninstall();   // prevents discarded events reaching localStorage on pagehide
+    mcLifecycleHandler?.uninstall();
     shadowBuffer?.dispose();
     uninstallRecording();
     dispatcher && removeDispatcher(dispatcher);
