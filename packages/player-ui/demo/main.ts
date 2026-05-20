@@ -1,6 +1,7 @@
 import { createPlayerUI } from '../src/index.js';
 import type { SessionRef } from '../src/index.js';
-import { openDB, getSession, upsertSession, writeChunk } from '@reel/core';
+import { openDB, getSession, upsertSession, writeChunk, encode } from '@reel/core';
+import type { RecordingEvent } from '@reel/core';
 
 const DEMO_SESSION_ID = 'reel-demo-session-001';
 const PAYLOAD_OFFSET = 10; // SAB frame header: 2-byte type + 4-byte seqNo + 4-byte reserved
@@ -29,8 +30,7 @@ async function seedDemo(): Promise<void> {
     url: window.location.href,
   });
 
-  const { encode } = await import('@reel/core');
-  const events = [
+  const events: RecordingEvent[] = [
     { type: 'resize',     width: window.innerWidth, height: window.innerHeight, ts: 100 },
     { type: 'navigation', url: window.location.href, method: 'push', ts: 200 },
     { type: 'pointer',    kind: 'pointerdown', targetNodeId: 1, x: 200, y: 150, retargeted: false, ts: 1_000 },
@@ -39,7 +39,7 @@ async function seedDemo(): Promise<void> {
     { type: 'navigation', url: window.location.href + '#section', method: 'push', ts: 5_000 },
     { type: 'pointer',    kind: 'pointerdown', targetNodeId: 1, x: 400, y: 300, retargeted: false, ts: 6_000 },
     { type: 'pointer',    kind: 'pointerup',   targetNodeId: 1, x: 400, y: 300, retargeted: false, ts: 6_050 },
-  ] as Parameters<typeof encode>[0][];
+  ];
 
   const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
   await writeChunk(db, DEMO_SESSION_ID, 0, buildChunk(payloads));
