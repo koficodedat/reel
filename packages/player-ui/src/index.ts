@@ -70,7 +70,7 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
   topBarEl.className = 'reel-hud reel-top-bar';
   shell.appendChild(topBarEl);
   const topBar = buildTopBar(topBarEl);
-  topBar.updateRouteBadge((player.getStats() as { startedUrl?: string }).startedUrl ?? '');
+  topBar.updateRouteBadge(player.getStats().startedUrl);
 
   const bottomBarEl = document.createElement('div');
   bottomBarEl.className = 'reel-hud reel-bottom-bar';
@@ -323,6 +323,8 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
       unsubscribePlayer(player);
       stopLoop();
       player.destroy();
+      bottomBar.destroy();
+      timeline.destroy();
       inlineInput.destroy();
       markerLane.destroy();
       tabViews.destroy();
