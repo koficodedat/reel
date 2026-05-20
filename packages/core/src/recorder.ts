@@ -58,8 +58,12 @@ export interface Recorder {
   uploadSession(sessionId: string): Promise<UploadResult>;
   on(event: 'upload-error', handler: (payload: UploadErrorEvent) => void): this;
   on(event: 'stats', handler: (stats: RecorderStats) => void): this;
+  on(event: 'start', handler: (payload: { id: string; startTs: number; startAt: number }) => void): this;
+  on(event: 'log', handler: (entry: LogEvent) => void): this;
   on(event: string, handler: (...args: unknown[]) => void): this;
   off(event: 'stats', handler: (stats: RecorderStats) => void): this;
+  off(event: 'start', handler: (payload: { id: string; startTs: number; startAt: number }) => void): this;
+  off(event: 'log', handler: (entry: LogEvent) => void): this;
   off(event: string, handler: (...args: unknown[]) => void): this;
   getStats(): RecorderStats;
 }
@@ -70,6 +74,16 @@ export interface UploadErrorEvent {
   status?:   number;
   cause?:    unknown;
 }
+
+export interface LogEvent {
+  level: 'debug' | 'info' | 'warn' | 'error';
+  type: string;
+  message: string;
+  context?: Record<string, unknown>;
+  ts: number;
+}
+
+const LOG_LEVELS = { debug: 0, info: 1, warn: 2, error: 3 } as const;
 
 export function createRecorder(config: SessionRecorderConfigInput = {}): Recorder {
   if (isSSR()) return new NoOpRecorder() as unknown as Recorder;
@@ -84,7 +98,12 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     new Promise<never>((_, reject) =>
       setTimeout(() => reject(new Error('IDB open timeout')), IDB_OPEN_TIMEOUT_MS),
     ),
-  ]).catch(() => null);
+  ]).catch((err) => {
+    if (err instanceof Error && err.message === 'IDB open timeout') {
+      log('warn', 'idb-timeout', 'IDB open timed out after 5 s');
+    }
+    return null;
+  });
   const _uploadController = new AbortController();
   const uploading = new Set<string>();        // all in-flight uploads (manual + auto)
 
@@ -123,6 +142,17 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   function emit(event: string, ...args: unknown[]): void {
     listeners.get(event)?.forEach(h => h(...args));
+  }
+
+  function log(
+    level: 'debug' | 'info' | 'warn' | 'error',
+    type: string,
+    message: string,
+    context?: Record<string, unknown>,
+  ): void {
+    const threshold = LOG_LEVELS[cfg.logLevel] ?? LOG_LEVELS.warn;
+    if (LOG_LEVELS[level] < threshold) return;
+    emit('log', { level, type, message, ...(context ? { context } : {}), ts: performance.now() } satisfies LogEvent);
   }
 
   function buildStrategy(): WorkerStrategy {
@@ -600,16 +630,20 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   function on(event: 'upload-error', handler: (payload: UploadErrorEvent) => void): Recorder;
   function on(event: 'stats', handler: (stats: RecorderStats) => void): Recorder;
+  function on(event: 'start', handler: (payload: { id: string; startTs: number; startAt: number }) => void): Recorder;
+  function on(event: 'log', handler: (entry: LogEvent) => void): Recorder;
   function on(event: string, handler: (...args: unknown[]) => void): Recorder;
-  function on(event: string, handler: ((payload: UploadErrorEvent) => void) | ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
+  function on(event: string, handler: ((payload: UploadErrorEvent) => void) | ((stats: RecorderStats) => void) | ((payload: { id: string; startTs: number; startAt: number }) => void) | ((entry: LogEvent) => void) | ((...args: unknown[]) => void)): Recorder {
     if (!listeners.has(event)) listeners.set(event, []);
     listeners.get(event)!.push(handler as (...args: unknown[]) => void);
     return recorder;
   }
 
   function off(event: 'stats', handler: (stats: RecorderStats) => void): Recorder;
+  function off(event: 'start', handler: (payload: { id: string; startTs: number; startAt: number }) => void): Recorder;
+  function off(event: 'log', handler: (entry: LogEvent) => void): Recorder;
   function off(event: string, handler: (...args: unknown[]) => void): Recorder;
-  function off(event: string, handler: ((stats: RecorderStats) => void) | ((...args: unknown[]) => void)): Recorder {
+  function off(event: string, handler: ((stats: RecorderStats) => void) | ((payload: { id: string; startTs: number; startAt: number }) => void) | ((entry: LogEvent) => void) | ((...args: unknown[]) => void)): Recorder {
     const handlers = listeners.get(event);
     if (!handlers) return recorder;
     const idx = handlers.indexOf(handler as (...args: unknown[]) => void);
