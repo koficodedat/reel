@@ -80,20 +80,8 @@ vi.mock('../../src/events/tab-views.js', () => ({
 type PlayerEventName = string;
 type PlayerHandler = (...args: unknown[]) => void;
 
-let mockPlayerInstance: {
-  play:     ReturnType<typeof vi.fn>;
-  pause:    ReturnType<typeof vi.fn>;
-  seek:     ReturnType<typeof vi.fn>;
-  setSpeed: ReturnType<typeof vi.fn>;
-  prefetch: ReturnType<typeof vi.fn>;
-  getState: ReturnType<typeof vi.fn>;
-  getStats: ReturnType<typeof vi.fn>;
-  on:       ReturnType<typeof vi.fn>;
-  off:      ReturnType<typeof vi.fn>;
-  destroy:  ReturnType<typeof vi.fn>;
-  _handlers: Map<PlayerEventName, Set<PlayerHandler>>;
-  _emit:    (event: string, ...args: unknown[]) => void;
-};
+// Type is inferred from makeMockPlayer() below (function declarations are hoisted)
+let mockPlayerInstance: ReturnType<typeof makeMockPlayer>;
 
 function makeMockPlayer() {
   const handlers = new Map<PlayerEventName, Set<PlayerHandler>>();
@@ -114,11 +102,9 @@ function makeMockPlayer() {
     on:  vi.fn((event: string, handler: PlayerHandler) => {
       if (!handlers.has(event)) handlers.set(event, new Set());
       handlers.get(event)!.add(handler);
-      return instance;
     }),
     off: vi.fn((event: string, handler: PlayerHandler) => {
       handlers.get(event)?.delete(handler);
-      return instance;
     }),
     destroy: vi.fn(),
     _handlers: handlers,
@@ -217,7 +203,7 @@ describe('createPlayerUI', () => {
     const container = makeContainer();
     const ui = createPlayerUI(container, makeConfig());
     ui.destroy();
-    const handle = (attachKeyboard as ReturnType<typeof vi.fn>).mock.results[0].value as { destroy: ReturnType<typeof vi.fn> };
+    const handle = (attachKeyboard as ReturnType<typeof vi.fn>).mock.results[0]!.value as { destroy: ReturnType<typeof vi.fn> };
     expect(handle.destroy).toHaveBeenCalledOnce();
   });
 
@@ -229,7 +215,7 @@ describe('createPlayerUI', () => {
     await Promise.resolve();
     await Promise.resolve();
     ui.destroy();
-    const store = await (openAnnotationStore as ReturnType<typeof vi.fn>).mock.results[0].value as { close: ReturnType<typeof vi.fn> };
+    const store = await (openAnnotationStore as ReturnType<typeof vi.fn>).mock.results[0]!.value as { close: ReturnType<typeof vi.fn> };
     expect(store.close).toHaveBeenCalledOnce();
   });
 
@@ -315,7 +301,88 @@ describe('createPlayerUI', () => {
     const retryBtn = container.querySelector('.reel-retry-btn') as HTMLButtonElement | null;
     retryBtn!.click();
 
-    const laneHandle = (buildMarkerLane as ReturnType<typeof vi.fn>).mock.results[0].value as { clearMarkers: ReturnType<typeof vi.fn> };
+    const laneHandle = (buildMarkerLane as ReturnType<typeof vi.fn>).mock.results[0]!.value as { clearMarkers: ReturnType<typeof vi.fn> };
     expect(laneHandle.clearMarkers).toHaveBeenCalled();
+  });
+
+  // ── Behavioral: player event → UI effect ────────────────────────────────────
+
+  it('play event → bottomBar.updatePlayState(true)', async () => {
+    const { buildBottomBar } = await import('../../src/hud/bottom-bar.js');
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    mockPlayerInstance._emit('play');
+
+    const bar = (buildBottomBar as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      updatePlayState: ReturnType<typeof vi.fn>;
+    };
+    expect(bar.updatePlayState).toHaveBeenCalledWith(true);
+  });
+
+  it('pause event → bottomBar.updatePlayState(false)', async () => {
+    const { buildBottomBar } = await import('../../src/hud/bottom-bar.js');
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    mockPlayerInstance._emit('pause');
+
+    const bar = (buildBottomBar as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      updatePlayState: ReturnType<typeof vi.fn>;
+    };
+    expect(bar.updatePlayState).toHaveBeenCalledWith(false);
+  });
+
+  it('navigation event → topBar.updateRouteBadge called with new url', async () => {
+    const { buildTopBar } = await import('../../src/hud/top-bar.js');
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    mockPlayerInstance._emit('navigation', { url: '/new-route', sessionTime: 500, ts: 1000 });
+
+    const topBarHandle = (buildTopBar as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      updateRouteBadge: ReturnType<typeof vi.fn>;
+    };
+    expect(topBarHandle.updateRouteBadge).toHaveBeenCalledWith('/new-route');
+  });
+
+  it('error event → .reel-error-overlay appears in shell', () => {
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    mockPlayerInstance._emit('error', new Error('network failure'));
+
+    expect(container.querySelector('.reel-error-overlay')).not.toBeNull();
+  });
+
+  it('ended event → bottomBar.updatePlayState(false)', async () => {
+    const { buildBottomBar } = await import('../../src/hud/bottom-bar.js');
+    const container = makeContainer();
+    createPlayerUI(container, makeConfig());
+
+    mockPlayerInstance._emit('ended');
+
+    const bar = (buildBottomBar as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      updatePlayState: ReturnType<typeof vi.fn>;
+    };
+    expect(bar.updatePlayState).toHaveBeenCalledWith(false);
+  });
+
+  it('destroy() calls bottomBar.destroy() and timeline.destroy()', async () => {
+    const { buildBottomBar } = await import('../../src/hud/bottom-bar.js');
+    const { buildTimeline } = await import('../../src/hud/timeline.js');
+    const container = makeContainer();
+    const ui = createPlayerUI(container, makeConfig());
+
+    ui.destroy();
+
+    const bar = (buildBottomBar as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    const tl = (buildTimeline as ReturnType<typeof vi.fn>).mock.results[0]!.value as {
+      destroy: ReturnType<typeof vi.fn>;
+    };
+    expect(bar.destroy).toHaveBeenCalledOnce();
+    expect(tl.destroy).toHaveBeenCalledOnce();
   });
 });
