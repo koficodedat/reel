@@ -377,69 +377,72 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       if (recoveryKeys.length > 0) {
         const recoveryDb = await openDB().catch(() => null);
         if (recoveryDb !== null) {
-          for (const key of recoveryKeys) {
-            let raw: string | null = null;
-            try { raw = localStorage.getItem(key); } catch { /* unavailable */ }
-            if (!raw) {
-              try { localStorage.removeItem(key); } catch {}
-              continue;
-            }
-
-            // Outer: parse JSON — corrupted markers are unrecoverable; remove and skip
-            let recoveredSessionId: string;
-            let recoveredStartedAt: number;
-            let recoveredUrl: string;
-            let events: RecordingEvent[];
-            let recoveredMetadata: Record<string, unknown> | undefined;
-            try {
-              ({
-                sessionId: recoveredSessionId,
-                startedAt: recoveredStartedAt,
-                url: recoveredUrl,
-                events,
-                metadata: recoveredMetadata,
-              } = JSON.parse(raw) as {
-                sessionId: string;
-                startedAt: number;
-                url: string;
-                events: RecordingEvent[];
-                metadata?: Record<string, unknown>;
-              });
-            } catch {
-              // Corrupted JSON — marker is unrecoverable; remove it
-              try { localStorage.removeItem(key); } catch {}
-              continue;
-            }
-
-            // Inner: IDB writes — keep marker on failure so next start() retries
-            try {
-              const lastIndex = await getLastChunkIndex(recoveryDb, recoveredSessionId);
-              const nextIndex = lastIndex + 1;
-              const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
-              const byteLength = payloads.reduce((n, p) => n + p.byteLength, 0);
-              const data = new Uint8Array(byteLength);
-              let offset = 0;
-              for (const p of payloads) { data.set(p, offset); offset += p.byteLength; }
-              await writeChunk(recoveryDb, recoveredSessionId, nextIndex, data);
-              if (typeof recoveredStartedAt === 'number') {
-                await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '' }).catch(() => {});
+          try {
+            for (const key of recoveryKeys) {
+              let raw: string | null = null;
+              try { raw = localStorage.getItem(key); } catch { /* unavailable */ }
+              if (!raw) {
+                try { localStorage.removeItem(key); } catch {}
+                continue;
               }
-              if (
-                recoveredMetadata &&
-                typeof recoveredMetadata === 'object' &&
-                !Array.isArray(recoveredMetadata) &&
-                Object.keys(recoveredMetadata).length > 0
-              ) {
-                await updateSessionMetadata(recoveryDb, recoveredSessionId, recoveredMetadata).catch(() => {});
+
+              // Outer: parse JSON — corrupted markers are unrecoverable; remove and skip
+              let recoveredSessionId: string;
+              let recoveredStartedAt: number;
+              let recoveredUrl: string;
+              let events: RecordingEvent[];
+              let recoveredMetadata: Record<string, unknown> | undefined;
+              try {
+                ({
+                  sessionId: recoveredSessionId,
+                  startedAt: recoveredStartedAt,
+                  url: recoveredUrl,
+                  events,
+                  metadata: recoveredMetadata,
+                } = JSON.parse(raw) as {
+                  sessionId: string;
+                  startedAt: number;
+                  url: string;
+                  events: RecordingEvent[];
+                  metadata?: Record<string, unknown>;
+                });
+              } catch {
+                // Corrupted JSON — marker is unrecoverable; remove it
+                try { localStorage.removeItem(key); } catch {}
+                continue;
               }
-              log('info', 'recovery-scan', 'Recovered session from localStorage marker', { recoveredSessionId });
-              try { localStorage.removeItem(key); } catch {}
-            } catch {
-              // IDB write failed — leave marker in localStorage for retry on next start
-              log('warn', 'recovery-idb-failed', 'Recovery IDB write failed; marker retained for next start');
+
+              // Inner: IDB writes — keep marker on failure so next start() retries
+              try {
+                const lastIndex = await getLastChunkIndex(recoveryDb, recoveredSessionId);
+                const nextIndex = lastIndex + 1;
+                const payloads = events.map(e => encode(e).subarray(PAYLOAD_OFFSET));
+                const byteLength = payloads.reduce((n, p) => n + p.byteLength, 0);
+                const data = new Uint8Array(byteLength);
+                let offset = 0;
+                for (const p of payloads) { data.set(p, offset); offset += p.byteLength; }
+                await writeChunk(recoveryDb, recoveredSessionId, nextIndex, data);
+                if (typeof recoveredStartedAt === 'number') {
+                  await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '' }).catch(() => {});
+                }
+                if (
+                  recoveredMetadata &&
+                  typeof recoveredMetadata === 'object' &&
+                  !Array.isArray(recoveredMetadata) &&
+                  Object.keys(recoveredMetadata).length > 0
+                ) {
+                  await updateSessionMetadata(recoveryDb, recoveredSessionId, recoveredMetadata).catch(() => {});
+                }
+                log('info', 'recovery-scan', 'Recovered session from localStorage marker', { recoveredSessionId });
+                try { localStorage.removeItem(key); } catch {}
+              } catch {
+                // IDB write failed — leave marker in localStorage for retry on next start
+                log('warn', 'recovery-idb-failed', 'Recovery IDB write failed; marker retained for next start');
+              }
             }
+          } finally {
+            recoveryDb.close();
           }
-          recoveryDb.close();
         }
         // If recoveryDb === null: markers remain for retry on next start().
       }
