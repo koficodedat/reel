@@ -1905,7 +1905,7 @@ Additions:
 - [ ] State machine implementation (per §11.1.2 transition table)
 - [ ] SSR-safe import: `NoOpRecorder` for Node contexts (per §11.8)
 - [x] `pagehide` flush via ShadowBuffer drain + sendBeacon (remote) + localStorage recovery marker (local) — Phase 1.8
-- [ ] `visibilitychange` Worker flush signal
+- [x] `visibilitychange` Worker flush signal — MCLifecycleHandler (MC path) + UnloadHandler (SAB path) — Phase 1.15
 - [ ] On next init: scan localStorage for `sr-recovery-*` and merge into IndexedDB
 
 **Observability Capture (Phase 1.11):**
