@@ -44,7 +44,7 @@ describe('UnloadHandler — pagehide (persisted)', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer' }]);
     const worker = makeWorker();
-    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, worker as any);
+    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
 
     dispatchPagehide(true);
 
@@ -59,7 +59,7 @@ describe('UnloadHandler — pagehide (not persisted, empty buffer)', () => {
   it('writes nothing to localStorage when shadow buffer is empty', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([]);
-    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any);
+    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, null as any);
 
     dispatchPagehide(false);
 
@@ -73,7 +73,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const handler = new UnloadHandler();
     const events = [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100 }];
     const buf = makeShadowBuffer(events);
-    handler.install('sess-abc', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any);
+    handler.install('sess-abc', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, null as any);
 
     dispatchPagehide(false);
 
@@ -93,7 +93,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const events = [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100 }];
     const buf = makeShadowBuffer(events);
     const worker = makeWorker();
-    handler.install('sess-pm', 1000, 'https://example.com', makeConfig(), buf as any, worker as any);
+    handler.install('sess-pm', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
 
     dispatchPagehide(false);
 
@@ -104,7 +104,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
   it('calls sendBeacon only when config.storage.remote?.endpoint is set', () => {
     const handlerWith = new UnloadHandler();
     const buf1 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
-    handlerWith.install('s1', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf1 as any, null);
+    handlerWith.install('s1', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf1 as any, null, null as any);
     dispatchPagehide(false);
     expect(navigator.sendBeacon).toHaveBeenCalledWith(
       'https://api.example.com/collect',
@@ -116,7 +116,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
 
     const handlerWithout = new UnloadHandler();
     const buf2 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 2 }]);
-    handlerWithout.install('s2', 1000, 'https://example.com', makeConfig(), buf2 as any, null);
+    handlerWithout.install('s2', 1000, 'https://example.com', makeConfig(), buf2 as any, null, null as any);
     dispatchPagehide(false);
     expect(navigator.sendBeacon).not.toHaveBeenCalled();
     handlerWithout.uninstall();
@@ -125,7 +125,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
   it('swallows QuotaExceededError from localStorage.setItem; sendBeacon still attempted', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
-    handler.install('sess-q', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf as any, null);
+    handler.install('sess-q', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf as any, null, null as any);
 
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('QuotaExceededError');
@@ -140,7 +140,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
     expect(() => {
-      handler.install('sess-null-w', 1000, 'https://example.com', makeConfig(), buf as any, null);
+      handler.install('sess-null-w', 1000, 'https://example.com', makeConfig(), buf as any, null, null as any);
       dispatchPagehide(false);
     }).not.toThrow();
     handler.uninstall();
@@ -151,7 +151,7 @@ describe('UnloadHandler — visibilitychange', () => {
   it('posts { type: "flush" } to the worker when document becomes hidden', () => {
     const handler = new UnloadHandler();
     const worker = makeWorker();
-    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any);
+    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, null as any);
 
     dispatchVisibilityChange(true);
 
@@ -162,7 +162,7 @@ describe('UnloadHandler — visibilitychange', () => {
   it('does not post when document is not hidden', () => {
     const handler = new UnloadHandler();
     const worker = makeWorker();
-    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any);
+    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, null as any);
 
     dispatchVisibilityChange(false);
 
@@ -176,7 +176,7 @@ describe('UnloadHandler — uninstall()', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
     const worker = makeWorker();
-    handler.install('sess-u', 1000, 'https://example.com', makeConfig(), buf as any, worker as any);
+    handler.install('sess-u', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
 
     handler.uninstall();
 
@@ -185,5 +185,101 @@ describe('UnloadHandler — uninstall()', () => {
 
     expect(localStorage.getItem('sr-recovery-sess-u')).toBeNull();
     expect(worker.postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('UnloadHandler — metadata parameter + two-level setItem fallback', () => {
+  let handler: UnloadHandler;
+  const sessionId = 'test-sess-unload';
+  const startedAt = 1000;
+  const url = 'https://example.com';
+
+  const mockConfig = {
+    storage: {},
+  } as unknown as import('../../src/config/types.js').SessionRecorderConfig;
+
+  const mockBuffer = {
+    drain: () => [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, x: 0, y: 0, retargeted: false, ts: 1 }],
+  } as unknown as import('../../src/recording/shadow-buffer.js').ShadowBuffer;
+
+  function dispatchPagehideMeta(persisted = false) {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted }));
+  }
+
+  beforeEach(() => {
+    handler = new UnloadHandler();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    handler.uninstall();
+    localStorage.clear();
+  });
+
+  it('includes metadata in recovery marker when non-empty', () => {
+    const meta = { env: 'prod', build: '1.0' };
+    handler.install(sessionId, startedAt, url, mockConfig, mockBuffer, null, meta);
+    dispatchPagehideMeta(false);
+
+    const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!);
+    expect(parsed.metadata).toEqual(meta);
+  });
+
+  it('omits metadata field when metadata object is empty', () => {
+    handler.install(sessionId, startedAt, url, mockConfig, mockBuffer, null, {});
+    dispatchPagehideMeta(false);
+
+    const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
+    const parsed = JSON.parse(raw!);
+    expect('metadata' in parsed).toBe(false);
+  });
+
+  it('falls back to marker without metadata when JSON.stringify throws (circular ref in metadata)', () => {
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular;
+    handler.install(sessionId, startedAt, url, mockConfig, mockBuffer, null, circular);
+    dispatchPagehideMeta(false);
+
+    const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!);
+    expect('metadata' in parsed).toBe(false);
+    expect(Array.isArray(parsed.events)).toBe(true);
+  });
+
+  it('retries without metadata on QuotaExceededError from setItem (with metadata)', () => {
+    const meta = { env: 'prod' };
+    handler.install(sessionId, startedAt, url, mockConfig, mockBuffer, null, meta);
+
+    let callCount = 0;
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key, value) => {
+      callCount++;
+      if (callCount === 1) throw new DOMException('QuotaExceededError');
+      origSetItem(key, value);
+    });
+
+    dispatchPagehideMeta(false);
+
+    const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!);
+    expect('metadata' in parsed).toBe(false);
+    expect(Array.isArray(parsed.events)).toBe(true);
+  });
+
+  it('reads live metadata state at pagehide time (by-reference)', () => {
+    const meta: Record<string, unknown> = { env: 'prod' };
+    handler.install(sessionId, startedAt, url, mockConfig, mockBuffer, null, meta);
+
+    meta['build'] = '2.0';
+
+    dispatchPagehideMeta(false);
+
+    const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
+    const parsed = JSON.parse(raw!);
+    expect(parsed.metadata).toEqual({ env: 'prod', build: '2.0' });
   });
 });

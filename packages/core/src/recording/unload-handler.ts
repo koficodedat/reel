@@ -12,6 +12,7 @@ export class UnloadHandler {
     config: SessionRecorderConfig,
     shadowBuffer: ShadowBuffer,
     worker: Worker | null,
+    metadata: Record<string, unknown>, // passed by reference — pagehide reads live state
   ): void {
     this.worker = worker;
 
@@ -27,8 +28,30 @@ export class UnloadHandler {
       if (events.length === 0) return;
 
       this.worker?.postMessage({ type: 'flush' });
-      const json = JSON.stringify({ sessionId, startedAt, url, interruptedAt: Date.now(), events });
-      try { localStorage.setItem(`sr-recovery-${sessionId}`, json); } catch { /* QuotaExceededError */ }
+
+      // Reel's own RecordingEvent objects are always JSON-serializable; the outer try can only
+      // throw if metadata contains a non-serializable value (circular ref, BigInt, etc.).
+      let json: string;
+      try {
+        json = JSON.stringify({
+          sessionId, startedAt, url, interruptedAt: Date.now(), events,
+          ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+        });
+      } catch {
+        // Serialization failed — retry without metadata
+        json = JSON.stringify({ sessionId, startedAt, url, interruptedAt: Date.now(), events });
+      }
+
+      try {
+        localStorage.setItem(`sr-recovery-${sessionId}`, json);
+      } catch {
+        // QuotaExceededError — retry without metadata
+        try {
+          const jsonNoMeta = JSON.stringify({ sessionId, startedAt, url, interruptedAt: Date.now(), events });
+          localStorage.setItem(`sr-recovery-${sessionId}`, jsonNoMeta);
+        } catch { /* give up — events lost */ }
+      }
+
       if (config.storage.remote?.endpoint) {
         try {
           const sent = navigator.sendBeacon(

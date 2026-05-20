@@ -141,6 +141,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   let storageQuotaTotal: number | null = null;
   let storageQuotaCheckedAt: number | null = null;
   let quotaTimer: ReturnType<typeof setInterval> | null = null;
+  const metadata: Record<string, unknown> = {};
 
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
@@ -449,7 +450,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
       if (transport === 'sab' && typeof document !== 'undefined') {
         unloadHandler = new UnloadHandler();
-        unloadHandler.install(sessionId!, startedAt!, recordingUrl!, cfg, shadowBuffer!, spawnResult!.worker);
+        unloadHandler.install(sessionId!, startedAt!, recordingUrl!, cfg, shadowBuffer!, spawnResult!.worker, metadata);
         // UnloadHandler registers visibilitychange AFTER EventCapturer → correct AT_TARGET order
       }
 
@@ -593,10 +594,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
   function getState(): RecorderState { return state; }
 
-  function addMetadata(_key: string, _value: unknown): Recorder {
-    if (state !== 'idle' && state !== 'recording') {
+  function addMetadata(key: string, value: unknown): Recorder {
+    if (state !== 'idle' && state !== 'starting' && state !== 'recording') {
       throw new RecorderError('invalid-state', { state, method: 'addMetadata' });
     }
+    metadata[key] = value;
     return recorder;
   }
 
