@@ -36,6 +36,8 @@ export function buildTabViews(
   const spacerAbove: Record<TabId, HTMLElement> = {} as Record<TabId, HTMLElement>;
   const spacerBelow: Record<TabId, HTMLElement> = {} as Record<TabId, HTMLElement>;
 
+  const scrollHandlers: Record<TabId, () => void> = {} as Record<TabId, () => void>;
+
   for (const tab of ['network', 'console', 'events', 'notes'] as TabId[]) {
     const above = document.createElement('div');
     const below = document.createElement('div');
@@ -44,7 +46,9 @@ export function buildTabViews(
     contents[tab].appendChild(above);
     contents[tab].appendChild(below);
 
-    contents[tab].addEventListener('scroll', () => rerenderTab(tab));
+    const handler = (): void => rerenderTab(tab);
+    scrollHandlers[tab] = handler;
+    contents[tab].addEventListener('scroll', handler);
   }
 
   function rerenderTab(tab: TabId): void {
@@ -95,7 +99,7 @@ export function buildTabViews(
 
     destroy(): void {
       for (const tab of ['network', 'console', 'events', 'notes'] as TabId[]) {
-        contents[tab].removeEventListener('scroll', () => rerenderTab(tab));
+        contents[tab].removeEventListener('scroll', scrollHandlers[tab]!);
       }
     },
   };

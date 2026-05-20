@@ -110,7 +110,7 @@ describe('buildInlineInput', () => {
     await Promise.resolve(); // flush .then() after save
 
     expect(store.save).toHaveBeenCalledOnce();
-    const saved = (store.save as ReturnType<typeof vi.fn>).mock.calls[0][0] as Annotation;
+    const saved = (store.save as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Annotation;
     expect(saved.text).toBe('my note');
     expect(saved.sessionId).toBe('sess-X');
     expect(saved.ts).toBeGreaterThanOrEqual(0);

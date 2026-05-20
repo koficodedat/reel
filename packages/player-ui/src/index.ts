@@ -1,6 +1,8 @@
+import './style.css';
 import { createPlayer } from '@reel/player';
 import type { Player, SessionRef } from '@reel/player';
 import type { NetworkRequestEventUI, ConsoleEventUI, AppErrorEventUI, CustomEventUI, NavigationEventUI, InteractionEvent } from '@reel/player';
+import { buildShell } from './shell.js';
 import { injectSprite } from './icons.js';
 import { buildTopBar } from './hud/top-bar.js';
 import { buildBottomBar } from './hud/bottom-bar.js';
@@ -45,10 +47,7 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
   // ── DOM skeleton ────────────────────────────────────────────────────────────
   injectSprite();
 
-  const shell = document.createElement('div');
-  shell.className = 'reel-shell';
-  shell.style.cssText = 'position:relative;width:100%;height:100%;';
-  container.appendChild(shell);
+  const { shell, topBar: topBarEl, bottomBar: bottomBarEl, stopBarMeasure } = buildShell(container, ResizeObserverCtor);
 
   // ── IDB (non-blocking) ──────────────────────────────────────────────────────
   let db: AnnotationStore | null = null;
@@ -61,20 +60,15 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
   let rafHandle = 0;
   let isPlaying = false;
   let duration = 0;
+  let rowSeq = 0;
 
   // ── Player ──────────────────────────────────────────────────────────────────
   let player = createPlayer(shell, { session, prefetchChunks, speed, ResizeObserverCtor });
 
   // ── HUD components ──────────────────────────────────────────────────────────
-  const topBarEl = document.createElement('div');
-  topBarEl.className = 'reel-hud reel-top-bar';
-  shell.appendChild(topBarEl);
   const topBar = buildTopBar(topBarEl);
   topBar.updateRouteBadge(player.getStats().startedUrl);
 
-  const bottomBarEl = document.createElement('div');
-  bottomBarEl.className = 'reel-hud reel-bottom-bar';
-  shell.appendChild(bottomBarEl);
   const timeline = buildTimeline(bottomBarEl, (ms) => {
     pendingSeekMs = ms;
     player.seek(ms);
@@ -150,28 +144,28 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
     const el = document.createElement('div');
     el.className = 'reel-row reel-network-row';
     el.textContent = `${e.method} ${e.url} ${e.status}`;
-    tabViews.append('network', { id: `net-${e.ts}-${Math.random()}`, sessionTime: e.sessionTime, el });
+    tabViews.append('network', { id: `net-${rowSeq++}`, sessionTime: e.sessionTime, el });
   }
 
   function addConsoleRow(e: ConsoleEventUI): void {
     const el = document.createElement('div');
     el.className = `reel-row reel-console-row reel-console-${e.level}`;
     el.textContent = `[${e.level}] ${String(e.args?.[0] ?? '')}`;
-    tabViews.append('console', { id: `con-${e.ts}-${Math.random()}`, sessionTime: e.sessionTime, el });
+    tabViews.append('console', { id: `con-${rowSeq++}`, sessionTime: e.sessionTime, el });
   }
 
   function addErrorRow(e: AppErrorEventUI): void {
     const el = document.createElement('div');
     el.className = 'reel-row reel-error-row';
     el.textContent = e.message;
-    tabViews.append('events', { id: `err-${e.ts}-${Math.random()}`, sessionTime: e.sessionTime, el });
+    tabViews.append('events', { id: `err-${rowSeq++}`, sessionTime: e.sessionTime, el });
   }
 
   function addEventRow(e: { sessionTime: number }): void {
     const el = document.createElement('div');
     el.className = 'reel-row reel-event-row';
     el.textContent = `interaction @ ${e.sessionTime}ms`;
-    tabViews.append('events', { id: `evt-${e.sessionTime}-${Math.random()}`, sessionTime: e.sessionTime, el });
+    tabViews.append('events', { id: `evt-${rowSeq++}`, sessionTime: e.sessionTime, el });
   }
 
   function addMarker(entry: { type: Parameters<typeof markerLane.addMarker>[1]; sessionTime: number }): void {
@@ -294,9 +288,20 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
 
   let keyboardHandle: KeyboardHandle = attachKeyboard(shell, makeKeyboardOpts());
 
+  // ── Page lifecycle handlers ─────────────────────────────────────────────────
+  function onPageShow(e: PageTransitionEvent): void {
+    // bfcache restore: restart RAF loop which was frozen during suspension
+    if (e.persisted) { stopLoop(); startLoop(); }
+  }
+  function onVisibilityChange(): void {
+    if (document.hidden) player.pause();
+  }
+
   // ── Boot ────────────────────────────────────────────────────────────────────
   subscribePlayer(player);
   startLoop();
+  window.addEventListener('pageshow', onPageShow);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   // ── Retry ───────────────────────────────────────────────────────────────────
   function retry(): void {
@@ -319,9 +324,12 @@ export function createPlayerUI(container: HTMLElement, config: PlayerUIConfig): 
   // ── Public API ──────────────────────────────────────────────────────────────
   return {
     destroy(): void {
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       keyboardHandle.destroy();
       unsubscribePlayer(player);
       stopLoop();
+      stopBarMeasure();
       player.destroy();
       bottomBar.destroy();
       timeline.destroy();
