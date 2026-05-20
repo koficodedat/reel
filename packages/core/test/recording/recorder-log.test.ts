@@ -177,3 +177,75 @@ describe('idb-timeout log', () => {
     expect(logs.some(l => l.type === 'idb-timeout')).toBe(false);
   });
 });
+
+describe('worker-crash log', () => {
+  it('emits worker-crash log (error level) on MC transport crash', async () => {
+    const w = makeReadyWorker();
+    const logs: LogEvent[] = [];
+    const recorder = createRecorder({
+      worker: { strategy: 'provided', factory: () => w as unknown as Worker },
+      logLevel: 'debug',
+    });
+    currentRecorder = recorder;
+    recorder.on('log', e => logs.push(e));
+
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    // Simulate worker crash on MC path (onerror)
+    w.onerror?.(new ErrorEvent('error'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const entry = logs.find(l => l.type === 'worker-crash');
+    expect(entry).toMatchObject({ level: 'error', type: 'worker-crash' });
+    expect((entry!.context as Record<string, unknown>)?.respawnCount).toBeDefined();
+    currentRecorder = null; // recorder is stopped after crash
+  });
+});
+
+describe('worker-stop-timeout log', () => {
+  it('emits worker-stop-timeout log when worker does not respond to stop', async () => {
+    // Create a worker that never responds to 'stop'
+    const w = {
+      terminate: vi.fn(),
+      onerror: null as ((e: ErrorEvent) => void) | null,
+      onmessage: null as ((e: MessageEvent) => void) | null,
+      postMessage: vi.fn() as (...args: unknown[]) => void,
+      dispatchReady() { this.onmessage?.({ data: { type: 'ready' } } as MessageEvent); },
+    };
+    const orig = w.postMessage;
+    w.postMessage = vi.fn((msg: unknown, ...rest: unknown[]) => {
+      orig(msg, ...rest);
+      const m = msg as { type?: string };
+      // Reply to mc-init but NOT to 'stop' — simulates a hung worker
+      if (m?.type === 'mc-init') {
+        Promise.resolve().then(() => w.onmessage?.({ data: { type: 'mc-ready' } } as MessageEvent));
+      }
+    });
+
+    const logs: LogEvent[] = [];
+    const recorder = createRecorder({
+      worker: {
+        strategy: 'provided',
+        factory: () => w as unknown as Worker,
+        stopTimeoutMs: 50, // short timeout so test doesn't hang
+      },
+    });
+    currentRecorder = recorder;
+    recorder.on('log', e => logs.push(e));
+
+    const p = recorder.start();
+    w.dispatchReady();
+    await p;
+
+    await recorder.stop();
+    currentRecorder = null;
+
+    expect(logs.find(l => l.type === 'worker-stop-timeout')).toMatchObject({
+      level: 'warn',
+      type: 'worker-stop-timeout',
+    });
+  });
+});

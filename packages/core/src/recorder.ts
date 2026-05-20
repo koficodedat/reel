@@ -203,6 +203,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       dispatcher && removeDispatcher(dispatcher);
       crashedWorker.terminate();
       _uploadController.abort(new RecorderError('worker-crash', { reason, respawnCount }));
+      log('error', 'worker-crash', 'Worker crashed (MC transport — no recovery)', { reason, respawnCount });
       emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
       return;
     }
@@ -214,10 +215,12 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       state = 'stopped';
       dispatcher && removeDispatcher(dispatcher);
       _uploadController.abort(new RecorderError('worker-crash', { reason, respawnCount }));
+      log('error', 'worker-crash', 'Worker crashed; max respawns reached', { reason, respawnCount });
       emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
       return;
     }
     respawnCount++;
+    log('warn', 'worker-respawn', 'Respawning worker after crash', { respawnCount });
 
     heartbeatMonitor?.stop();
     crashedWorker.terminate();
@@ -529,6 +532,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         const result = await initiateStop(header, spawnResult.worker, cfg.worker.stopTimeoutMs);
         if (result.reason === 'timeout') {
           emit('error', new RecorderError('worker-stop-timeout'));
+          log('warn', 'worker-stop-timeout', 'Worker did not stop within timeout');
           if (sessionId !== null) {
             try {
               const db = await openDB();
@@ -549,8 +553,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         mcBuffer?.flushTick();
         const mcWorker = spawnResult.worker;
+        let mcStopTimedOut = false;
         await new Promise<void>(resolve => {
-          const timer = setTimeout(resolve, cfg.worker.stopTimeoutMs);
+          const timer = setTimeout(() => { mcStopTimedOut = true; resolve(); }, cfg.worker.stopTimeoutMs);
           const prev = mcWorker.onmessage;
           mcWorker.onmessage = (event: MessageEvent) => {
             if (event.data?.type === 'worker-stopped') {
@@ -563,6 +568,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           };
           mcWorker.postMessage({ type: 'stop' });
         });
+        if (mcStopTimedOut) {
+          log('warn', 'worker-stop-timeout', 'Worker did not stop within timeout');
+        }
         mcWorker.terminate();
         // EventStore.close() in the worker writes stoppedAt — recorder does not call finalizeSession.
       } else if (spawnResult) {
@@ -748,6 +756,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
       try {
         const result = await uploadReelFile(uploadUrl, data, { signal: _uploadController.signal });
+        log('info', 'upload-complete', 'Session uploaded successfully', { sessionId: capturedSessionId });
         if (typeof result.shareUrl === 'string') {
           try {
             const db = await _dbPromise;
