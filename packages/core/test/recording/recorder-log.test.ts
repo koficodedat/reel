@@ -57,18 +57,20 @@ afterEach(async () => {
 });
 
 describe('on("log") — event shape', () => {
-  it('emits log events via on("log") handler', async () => {
-    const w = makeReadyWorker();
-    const recorder = await startRecorder(w, { logLevel: 'debug' });
+  it('on("log") receives events emitted by the recorder', async () => {
+    const idbModule = await import('../../src/storage/idb.js');
+    vi.spyOn(idbModule, 'openDB').mockRejectedValueOnce(new Error('IDB open timeout'));
 
     const logs: LogEvent[] = [];
+    const recorder = createRecorder({ worker: { strategy: 'provided', factory: () => makeReadyWorker() as unknown as Worker } });
     recorder.on('log', e => logs.push(e));
+    currentRecorder = recorder;
 
-    // idb-timeout is the only log that fires without extra mocking at this point
-    // Verify the subscription itself works by triggering a recoverable path
-    // (upload-complete fires after a successful upload; defer to dedicated upload test)
-    // Here we just ensure on('log') compiles and does not throw
-    expect(typeof recorder.on).toBe('function');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await Promise.resolve();
+
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs[0]).toMatchObject({ level: expect.any(String), type: expect.any(String), message: expect.any(String), ts: expect.any(Number) });
   });
 
   it('log payload has level, type, message, ts fields', async () => {
