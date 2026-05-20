@@ -435,7 +435,11 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         // UnloadHandler registers visibilitychange AFTER EventCapturer → correct AT_TARGET order
       }
 
-      startPromise = null;
+      try {
+        emit('start', { id: sessionId!, startTs: perfStartTs!, startAt: startedAt! });
+      } finally {
+        startPromise = null; // always clears, even if a 'start' handler throws
+      }
     })();
 
     return startPromise;
