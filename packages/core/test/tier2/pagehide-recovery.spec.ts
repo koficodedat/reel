@@ -8,10 +8,15 @@ test.describe('pagehide recovery — Tier 2', () => {
 
   test.afterEach(async ({ page }) => {
     await page.evaluate(async () => {
-      if (window.__r1 && window.__r1.getState() === 'recording') {
-        await window.__r1.stop().catch(() => {});
+      // window.__r1 and __r2 use 'any' casts because the Window interface extension
+      // from harness.ts is not in scope in this spec file's page.evaluate context
+      for (const key of ['__r1', '__r2'] as const) {
+        const r = (window as any)[key];
+        if (r && r.getState() === 'recording') {
+          await r.stop().catch(() => {});
+        }
+        (window as any)[key] = null;
       }
-      window.__r1 = null;
     });
   });
 
@@ -39,6 +44,7 @@ test.describe('pagehide recovery — Tier 2', () => {
       // Start recorder 2 — recovery scan at the top of start() finds and merges the marker.
       // upsertSession() and localStorage.removeItem() both complete before start() resolves.
       const r2 = createRecorder({ worker: { strategy: 'inline-blob' } });
+      (window as any).__r2 = r2;
       await r2.start();
 
       const markerAfter = localStorage.getItem(`sr-recovery-${sessionId}`);
