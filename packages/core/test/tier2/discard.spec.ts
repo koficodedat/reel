@@ -31,7 +31,7 @@ test.describe('recorder.discard() — Tier 2', () => {
 
     // EventStore's upsertSession() is fire-and-forget from recorder.start().
     // Poll until the session record appears so the post-discard assertion is not a race.
-    await page.waitForFunction(async () =>
+    await page.waitForFunction(() =>
       new Promise<boolean>((resolve) => {
         const req = indexedDB.open('reel', 1);
         req.onsuccess = () => {
