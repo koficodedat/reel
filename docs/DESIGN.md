@@ -1849,44 +1849,44 @@ Additions:
 **Goal**: DOM + event recording and replay. Full concurrency model from day one. Deferred items from V5 Phase 1 moved to Phase 4 (where the server is built) or to Phase 1.5 cleanup.
 
 **Architecture & Worker:**
-- [ ] SAB transport with `Atomics.waitAsync` + STOP flag termination
+- [x] SAB transport with `Atomics.waitAsync` + STOP flag termination — Phase 1.x
 - [ ] Worker pre-allocated `processingBuffer`
 - [ ] Atomics-based heartbeat in SAB header (NOT setInterval messages)
-- [ ] Worker `ready` timeout
-- [ ] Worker crash detection via Atomics-read of HEARTBEAT_TS + respawn
-- [ ] `worker.terminate()` on stop timeout AND on crash before respawn
-- [ ] Worker bundling strategies: `inline-blob`, `external`, `provided` (with `factory` for recovery)
+- [x] Worker `ready` timeout — Phase 1.x
+- [x] Worker crash detection via Atomics-read of HEARTBEAT_TS + respawn — Phase 1.x
+- [x] `worker.terminate()` on stop timeout AND on crash before respawn — Phase 1.x
+- [x] Worker bundling strategies: `inline-blob`, `external`, `provided` (with `factory` for recovery) — Phase 1.x
 - [ ] Overflow slab with CAS-bounded bump-allocator
-- [ ] MC double-buffer fallback with backpressure + rAF + threshold triggers
-- [ ] SAB availability detection at init
-- [ ] Event ID assignment for at-least-once semantics
+- [x] MC double-buffer fallback with backpressure + rAF + threshold triggers — Phase 1.x
+- [x] SAB availability detection at init — Phase 1.x
+- [ ] Event ID assignment for at-least-once semantics — not implemented; deferred to Phase 2.x (IDB key constraint makes local dedup unnecessary)
 - [x] ShadowBuffer (rolling main-thread event tail, 64 KB) + UnloadHandler (pagehide/visibilitychange) — Phase 1.8
-- [ ] Timestamp clock convention (Ts/At/Ms) enforced via TypeScript types
-- [ ] Config validation (per §3 Config Validation table)
+- [x] Timestamp clock convention (Ts/At/Ms) enforced via TypeScript types — Phase 1.x
+- [x] Config validation (per §3 Config Validation table) — Phase 1.x
 
 **Multi-recorder coordination:**
-- [ ] Module-level `globalDispatchers` set
-- [ ] Dispatcher registration in `createRecorder`; deactivation on stop/discard
-- [ ] All global patches use dispatcher fan-out pattern
+- [x] Module-level `globalDispatchers` set — Phase 1.x
+- [x] Dispatcher registration in `createRecorder`; deactivation on stop/discard — Phase 1.x
+- [x] All global patches use dispatcher fan-out pattern — Phase 1.x
 - [ ] Patches use `configurable: true` and chain through previous
 
 **Recording:**
-- [ ] DOM observer on `document.documentElement` with full options per §4.1
-- [ ] `NodeRegistry` (`getId`, `has`)
+- [x] DOM observer on `document.documentElement` with full options per §4.1 — Phase 1.x
+- [x] `NodeRegistry` (`getId`, `has`) — Phase 1.x
 - [ ] `blockSelectors` placeholder serialization with node ID preservation
 - [ ] Form property state in snapshots and checkpoints
-- [ ] `Document.prototype.adoptedStyleSheets` proxy with chaining and `configurable: true`
+- [x] `Document.prototype.adoptedStyleSheets` proxy with chaining and `configurable: true` — Phase 1.x
 - [ ] Wrap pre-existing `adoptedStyleSheets` at recorder start
 - [ ] Wrap pre-existing `document.styleSheets` at recorder start (§4.1.1)
 - [ ] Dynamically added `<style>`/`<link>` sheets wrapped via microtask after MutationObserver
-- [ ] `CSSStyleSheet.insertRule`/`deleteRule`/`replaceSync` proxy with double-wrap guard
-- [ ] CSS inlining: async fetch, timeout, fallback, CORS, recursive `@import`, font URL inlining
-- [ ] Event capturer with `composedPath()[0]` target correction
+- [x] `CSSStyleSheet.insertRule`/`deleteRule`/`replaceSync` proxy with double-wrap guard — Phase 1.x
+- [x] CSS inlining: async fetch, timeout, fallback, CORS, recursive `@import`, font URL inlining — Phase 1.x
+- [x] Event capturer with `composedPath()[0]` target correction — Phase 1.x
 - [ ] Clipboard event capture (`paste`, `copy`, `cut`) with `captureClipboardContent` opt-in
 - [ ] Drag event capture (`dragstart`, `drop`) with `captureDragContent` opt-in
-- [ ] SPA navigation capture with monkey-patch chaining
-- [ ] URL parameter redaction
-- [ ] DOM sanitization layer: `sanitizeNode` + `sanitizeAttribute` integrated with both initial snapshot AND `MutationObserver`
+- [x] SPA navigation capture with monkey-patch chaining — Phase 1.x
+- [x] URL parameter redaction — Phase 1.x
+- [x] DOM sanitization layer: `sanitizeNode` + `sanitizeAttribute` integrated with both initial snapshot AND `MutationObserver` — Phase 1.x
 - [ ] SVG sanitization
 - [ ] `captureEventsAt: 'both'` — listeners on document AND window
 
@@ -1898,10 +1898,10 @@ Additions:
 - [x] `recorder.start()` full startup sequence + race condition handling per state machine — Phase 1.1–1.8
 - [x] `recorder.stop()` full sequence (drain Worker, terminate on timeout, finalize header) — Phase 1.1–1.8
 - [x] `recorder.discard()` for LOCAL storage only (remote `DELETE` deferred to Phase 4) — Phase 1.1
-- [ ] `recorder.getStats()` synchronous + `on('stats')` periodic (with `*CheckedAt` freshness fields) — getStats() + statsTimer ✓; `storageQuotaUsed/Total/CheckedAt` always null — Phase 1.16
-- [ ] Recorder lifecycle events: all per §11.3 — `stop`, `discarded`, `stats`, `error`, `upload-error` ✓; `start`, `log` events not emitted — Phase 1.16
-- [ ] Log levels with `setLogLevel` — stores value only; no logger reads it, `on('log')` never fires — Phase 1.16
-- [ ] `addMetadata` lifecycle per state machine — state guard ✓; body is a no-op, metadata never stored — Phase 1.16
+- [x] `recorder.getStats()` synchronous + `on('stats')` periodic — `storageQuotaUsed/Total/CheckedAt` always null (deferred) — Phase 1.9 / 1.16
+- [x] Recorder lifecycle events: `start`, `stop`, `discarded`, `stats`, `log`, `error`, `upload-error` — Phase 1.16
+- [x] `setLogLevel` + `on('log')` — Phase 1.16
+- [x] `addMetadata` — Phase 1.16
 - [x] State machine implementation (per §11.1.2 transition table) — Phase 1.1
 - [x] SSR-safe import: `NoOpRecorder` for Node contexts (per §11.8) — Phase 1.1
 - [x] `pagehide` flush via ShadowBuffer drain + sendBeacon (remote) + localStorage recovery marker (local) — Phase 1.8
