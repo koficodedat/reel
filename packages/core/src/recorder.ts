@@ -570,6 +570,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         });
         if (mcStopTimedOut) {
           log('warn', 'worker-stop-timeout', 'Worker did not stop within timeout');
+          emit('error', new RecorderError('worker-stop-timeout'));
         }
         mcWorker.terminate();
         // EventStore.close() in the worker writes stoppedAt — recorder does not call finalizeSession.
@@ -670,8 +671,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
   }
 
   function setLogLevel(level: 'debug' | 'info' | 'warn' | 'error'): void {
-    // Stores the configured log level. No built-in sink reads this yet —
-    // consumers filtering log output should use on('stats',...) or wire their own handler.
     cfg.logLevel = level;
   }
   function track(name: string, data?: unknown): void {
@@ -806,6 +805,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
         chunks,
       );
       const result = await uploadReelFile(cfg.uploadUrl, data);
+      log('info', 'upload-complete', 'Session uploaded successfully', { sessionId });
       if (typeof result.shareUrl === 'string') {
         await setShareUrl(db, sessionId, result.shareUrl);
       }

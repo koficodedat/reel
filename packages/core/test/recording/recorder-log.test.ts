@@ -206,7 +206,7 @@ describe('worker-crash log', () => {
 });
 
 describe('worker-stop-timeout log', () => {
-  it('emits worker-stop-timeout log when worker does not respond to stop', async () => {
+  it('emits worker-stop-timeout log and error event when worker does not respond to stop', async () => {
     // Create a worker that never responds to 'stop'
     const w = {
       terminate: vi.fn(),
@@ -226,6 +226,7 @@ describe('worker-stop-timeout log', () => {
     });
 
     const logs: LogEvent[] = [];
+    const errors: unknown[] = [];
     const recorder = createRecorder({
       worker: {
         strategy: 'provided',
@@ -235,6 +236,7 @@ describe('worker-stop-timeout log', () => {
     });
     currentRecorder = recorder;
     recorder.on('log', e => logs.push(e));
+    recorder.on('error', e => errors.push(e));
 
     const p = recorder.start();
     w.dispatchReady();
@@ -247,5 +249,14 @@ describe('worker-stop-timeout log', () => {
       level: 'warn',
       type: 'worker-stop-timeout',
     });
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as { code?: string })?.code).toBe('worker-stop-timeout');
   });
 });
+
+// worker-respawn log fires only on the SAB transport path (requires SharedArrayBuffer +
+// HeartbeatMonitor). Tests run in jsdom with SharedArrayBuffer stubbed to undefined
+// (forcing MC transport), so this call site is excluded from the jsdom suite.
+//
+// upload-complete log is tested in recorder-upload-log.test.ts, which uses vi.mock to
+// intercept @reel/session ESM static imports — not possible with vi.spyOn in this file.

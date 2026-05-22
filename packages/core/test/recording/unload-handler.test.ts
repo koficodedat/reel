@@ -44,7 +44,7 @@ describe('UnloadHandler — pagehide (persisted)', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer' }]);
     const worker = makeWorker();
-    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
+    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, {});
 
     dispatchPagehide(true);
 
@@ -59,7 +59,7 @@ describe('UnloadHandler — pagehide (not persisted, empty buffer)', () => {
   it('writes nothing to localStorage when shadow buffer is empty', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([]);
-    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, null as any);
+    handler.install('sess-1', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, {});
 
     dispatchPagehide(false);
 
@@ -73,7 +73,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const handler = new UnloadHandler();
     const events = [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100 }];
     const buf = makeShadowBuffer(events);
-    handler.install('sess-abc', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, null as any);
+    handler.install('sess-abc', 1000, 'https://example.com', makeConfig(), buf as any, makeWorker() as any, {});
 
     dispatchPagehide(false);
 
@@ -93,7 +93,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const events = [{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 100 }];
     const buf = makeShadowBuffer(events);
     const worker = makeWorker();
-    handler.install('sess-pm', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
+    handler.install('sess-pm', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, {});
 
     dispatchPagehide(false);
 
@@ -104,7 +104,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
   it('calls sendBeacon only when config.storage.remote?.endpoint is set', () => {
     const handlerWith = new UnloadHandler();
     const buf1 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
-    handlerWith.install('s1', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf1 as any, null, null as any);
+    handlerWith.install('s1', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf1 as any, null, {});
     dispatchPagehide(false);
     expect(navigator.sendBeacon).toHaveBeenCalledWith(
       'https://api.example.com/collect',
@@ -116,7 +116,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
 
     const handlerWithout = new UnloadHandler();
     const buf2 = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 2 }]);
-    handlerWithout.install('s2', 1000, 'https://example.com', makeConfig(), buf2 as any, null, null as any);
+    handlerWithout.install('s2', 1000, 'https://example.com', makeConfig(), buf2 as any, null, {});
     dispatchPagehide(false);
     expect(navigator.sendBeacon).not.toHaveBeenCalled();
     handlerWithout.uninstall();
@@ -125,7 +125,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
   it('swallows QuotaExceededError from localStorage.setItem; sendBeacon still attempted', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
-    handler.install('sess-q', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf as any, null, null as any);
+    handler.install('sess-q', 1000, 'https://example.com', makeConfig('https://api.example.com/collect'), buf as any, null, {});
 
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('QuotaExceededError');
@@ -140,7 +140,7 @@ describe('UnloadHandler — pagehide (not persisted, events present)', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
     expect(() => {
-      handler.install('sess-null-w', 1000, 'https://example.com', makeConfig(), buf as any, null, null as any);
+      handler.install('sess-null-w', 1000, 'https://example.com', makeConfig(), buf as any, null, {});
       dispatchPagehide(false);
     }).not.toThrow();
     handler.uninstall();
@@ -151,7 +151,7 @@ describe('UnloadHandler — visibilitychange', () => {
   it('posts { type: "flush" } to the worker when document becomes hidden', () => {
     const handler = new UnloadHandler();
     const worker = makeWorker();
-    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, null as any);
+    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, {});
 
     dispatchVisibilityChange(true);
 
@@ -162,7 +162,7 @@ describe('UnloadHandler — visibilitychange', () => {
   it('does not post when document is not hidden', () => {
     const handler = new UnloadHandler();
     const worker = makeWorker();
-    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, null as any);
+    handler.install('sess-v', 1000, 'https://example.com', makeConfig(), makeShadowBuffer() as any, worker as any, {});
 
     dispatchVisibilityChange(false);
 
@@ -176,7 +176,7 @@ describe('UnloadHandler — uninstall()', () => {
     const handler = new UnloadHandler();
     const buf = makeShadowBuffer([{ type: 'pointer', kind: 'pointerdown', targetNodeId: 1, retargeted: false, ts: 1 }]);
     const worker = makeWorker();
-    handler.install('sess-u', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, null as any);
+    handler.install('sess-u', 1000, 'https://example.com', makeConfig(), buf as any, worker as any, {});
 
     handler.uninstall();
 
