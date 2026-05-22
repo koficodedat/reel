@@ -1928,7 +1928,7 @@ Additions:
 
 **Testing & DX:**
 - [x] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1 — 39+ test files across packages
-- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 4 spec files in test/tier2/
+- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 9 spec files in test/tier2/
 - [ ] Concurrency test skeleton (full coverage builds incrementally across Phases 2–5)
 - [ ] Benchmark harness: DOM-heavy app + memory benchmark
 - [ ] Bundle size CI: `@session-recorder/core/lightweight` < 25KB
