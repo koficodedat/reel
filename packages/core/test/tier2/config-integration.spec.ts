@@ -30,7 +30,7 @@ test.describe('Config integration — Tier 2', () => {
     expect(threw).toBe(true);
   });
 
-  test('getStats() returns totalEvents count after writeEvent calls', async ({ page }) => {
+  test('getStats() returns eventCount after writeEvent calls', async ({ page }) => {
     await page.evaluate(() => window.__testHooks.createAndStart());
     await page.evaluate(() => {
       window.__testHooks.writeTestEvent(1);
@@ -38,7 +38,7 @@ test.describe('Config integration — Tier 2', () => {
       window.__testHooks.writeTestEvent(3);
     });
     const stats = await page.evaluate(() => window.__testHooks.getStats());
-    expect(stats.totalEvents).toBe(3);
+    expect(stats.eventCount).toBe(3);
     await page.evaluate(() => window.__testHooks.stop());
   });
 });

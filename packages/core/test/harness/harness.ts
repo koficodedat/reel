@@ -9,11 +9,13 @@ declare global {
       discard(): Promise<void>;
       writeTestEvent(eventType: number): boolean;
       getState(): string;
-      getStats(): { state: string; totalEvents: number };
+      getStats(): { state: string; eventCount: number; eventCountByType: Record<string, number> };
       injectCrash(): void;
+      trackEvent(name: string): void;
     };
     __recorder: ReturnType<typeof createRecorder> | null;
     __currentWorker: Worker | null;
+    __r1?: ReturnType<typeof createRecorder> | null;
   }
 }
 
@@ -55,11 +57,15 @@ window.__testHooks = {
   },
 
   getStats() {
-    return (window.__recorder?.getStats() ?? { state: 'no-recorder', totalEvents: 0 }) as { state: string; totalEvents: number };
+    return window.__recorder?.getStats() ?? { state: 'no-recorder', eventCount: 0, eventCountByType: {} };
   },
 
   injectCrash(): void {
     window.__currentWorker?.terminate();
+  },
+
+  trackEvent(name: string): void {
+    window.__recorder?.track(name);
   },
 };
 
