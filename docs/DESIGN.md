@@ -1850,13 +1850,13 @@ Additions:
 
 **Architecture & Worker:**
 - [x] SAB transport with `Atomics.waitAsync` + STOP flag termination — Phase 1.x
-- [ ] Worker pre-allocated `processingBuffer`
-- [ ] Atomics-based heartbeat in SAB header (NOT setInterval messages)
+- [ ] Worker pre-allocated `processingBuffer` — not implemented; deferred
+- [x] Atomics-based heartbeat in SAB header (NOT setInterval messages) — Phase 1.x
 - [x] Worker `ready` timeout — Phase 1.x
 - [x] Worker crash detection via Atomics-read of HEARTBEAT_TS + respawn — Phase 1.x
 - [x] `worker.terminate()` on stop timeout AND on crash before respawn — Phase 1.x
 - [x] Worker bundling strategies: `inline-blob`, `external`, `provided` (with `factory` for recovery) — Phase 1.x
-- [ ] Overflow slab with CAS-bounded bump-allocator
+- [ ] Overflow slab with CAS-bounded bump-allocator — not implemented; deferred
 - [x] MC double-buffer fallback with backpressure + rAF + threshold triggers — Phase 1.x
 - [x] SAB availability detection at init — Phase 1.x
 - [ ] Event ID assignment for at-least-once semantics — not implemented; deferred to Phase 2.x (IDB key constraint makes local dedup unnecessary)
@@ -1873,22 +1873,22 @@ Additions:
 **Recording:**
 - [x] DOM observer on `document.documentElement` with full options per §4.1 — Phase 1.x
 - [x] `NodeRegistry` (`getId`, `has`) — Phase 1.x
-- [ ] `blockSelectors` placeholder serialization with node ID preservation
-- [ ] Form property state in snapshots and checkpoints
+- [x] `blockSelectors` placeholder serialization with node ID preservation — Phase 1.x
+- [x] Form property state in snapshots and checkpoints — Phase 1.x
 - [x] `Document.prototype.adoptedStyleSheets` proxy with chaining and `configurable: true` — Phase 1.x
 - [ ] Wrap pre-existing `adoptedStyleSheets` at recorder start
-- [ ] Wrap pre-existing `document.styleSheets` at recorder start (§4.1.1)
-- [ ] Dynamically added `<style>`/`<link>` sheets wrapped via microtask after MutationObserver
+- [x] Wrap pre-existing `document.styleSheets` at recorder start (§4.1.1) — Phase 1.x
+- [x] Dynamically added `<style>`/`<link>` sheets wrapped via microtask after MutationObserver — Phase 1.x
 - [x] `CSSStyleSheet.insertRule`/`deleteRule`/`replaceSync` proxy with double-wrap guard — Phase 1.x
 - [x] CSS inlining: async fetch, timeout, fallback, CORS, recursive `@import`, font URL inlining — Phase 1.x
 - [x] Event capturer with `composedPath()[0]` target correction — Phase 1.x
-- [ ] Clipboard event capture (`paste`, `copy`, `cut`) with `captureClipboardContent` opt-in
-- [ ] Drag event capture (`dragstart`, `drop`) with `captureDragContent` opt-in
+- [x] Clipboard event capture (`paste`, `copy`, `cut`) with `captureClipboardContent` opt-in — Phase 1.x
+- [x] Drag event capture (`dragstart`, `drop`) with `captureDragContent` opt-in — Phase 1.x
 - [x] SPA navigation capture with monkey-patch chaining — Phase 1.x
 - [x] URL parameter redaction — Phase 1.x
 - [x] DOM sanitization layer: `sanitizeNode` + `sanitizeAttribute` integrated with both initial snapshot AND `MutationObserver` — Phase 1.x
-- [ ] SVG sanitization
-- [ ] `captureEventsAt: 'both'` — listeners on document AND window
+- [ ] SVG sanitization — not implemented; deferred
+- [x] `captureEventsAt: 'both'` — listeners on document AND window — Phase 1.x
 
 **Storage & API (Phase 1 subset; remainder in Phase 4):**
 - [ ] Binary format v1 (`format_version` in header; `sdk_feature_flags` bitmap) — format_version=0x01 ✓; `sdk_feature_flags` field not yet added
@@ -1921,7 +1921,7 @@ Additions:
 - [x] Replay engine: DOM replayer, event scheduler, clock (`packages/player`) — Phase 1.10
 - [ ] At-least-once event dedup by `event_id` — deferred to Phase 2.x (server-side streaming); IDB key constraint makes local dedup unnecessary
 - [x] Replay iframe: recorded-viewport sizing + letterbox; `allow-same-origin` only — Phase 1.10
-- [ ] `<base href>` applied to replay iframe — Phase 1.10 scope; not yet implemented in iframe.ts
+- [x] `<base href>` applied to replay iframe — Phase 1.10
 - [x] `SessionRef` type for forward-compatible multi-tab session grouping (Phase 4) — Phase 1.10
 - [x] Player API: `play`, `pause`, `seek` (ms), `setSpeed`, `prefetch`, `on('buffering')` — Phase 1.10
 - [x] Minimal player UI: play/pause/scrub + route track + pause regions + network/console/error annotations — Phase 1.12/1.14
