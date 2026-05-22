@@ -30,15 +30,15 @@ test.describe('Config integration — Tier 2', () => {
     expect(threw).toBe(true);
   });
 
-  test('getStats() returns eventCount after writeEvent calls', async ({ page }) => {
+  test('getStats() returns custom eventCount after track() calls', async ({ page }) => {
     await page.evaluate(() => window.__testHooks.createAndStart());
     await page.evaluate(() => {
-      window.__testHooks.writeTestEvent(1);
-      window.__testHooks.writeTestEvent(2);
-      window.__testHooks.writeTestEvent(3);
+      window.__testHooks.trackEvent('e1');
+      window.__testHooks.trackEvent('e2');
+      window.__testHooks.trackEvent('e3');
     });
     const stats = await page.evaluate(() => window.__testHooks.getStats());
-    expect(stats.eventCount).toBe(3);
+    expect(stats.eventCountByType?.custom).toBe(3);
     await page.evaluate(() => window.__testHooks.stop());
   });
 });
