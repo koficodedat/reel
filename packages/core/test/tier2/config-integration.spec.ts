@@ -38,7 +38,7 @@ test.describe('Config integration — Tier 2', () => {
       window.__testHooks.trackEvent('e3');
     });
     const stats = await page.evaluate(() => window.__testHooks.getStats());
-    expect(stats.eventCountByType?.custom).toBe(3);
+    expect(stats.eventCountByType.custom).toBe(3);
     await page.evaluate(() => window.__testHooks.stop());
   });
 });
