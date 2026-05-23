@@ -22,6 +22,11 @@ function getInlineBlobUrl(): string {
       if (!e.data || e.data.type !== 'init') return;
       var header = new Int32Array(e.data.sab, 0, 16);
       var STOP = 2, TAIL = 1, HEARTBEAT_TS = 3;
+      // heartbeatIntervalMs is used as the Atomics.waitAsync timeout so the worker
+      // wakes up periodically to write a heartbeat even when no events arrive.
+      // Without this, an idle recorder (no events) stops updating HEARTBEAT_TS and
+      // the HeartbeatMonitor incorrectly detects a crash.
+      var heartbeatIntervalMs = e.data.heartbeatIntervalMs || 500;
       Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
       function poll() {
         Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
@@ -29,7 +34,7 @@ function getInlineBlobUrl(): string {
           postMessage({ type: 'worker-stopped' });
           return;
         }
-        Atomics.waitAsync(header, TAIL, Atomics.load(header, TAIL)).value.then(poll);
+        Atomics.waitAsync(header, TAIL, Atomics.load(header, TAIL), heartbeatIntervalMs).value.then(poll);
       }
       poll();
     };

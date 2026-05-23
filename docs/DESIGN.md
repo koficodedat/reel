@@ -293,16 +293,37 @@ async function processSlot(buf: Uint8Array) {
 }
 ```
 
-**Main thread crash detection** reads via `Atomics.load(header, HEARTBEAT_TS)` — no message-queue latency:
+**Main thread crash detection** reads via `Atomics.load(header, HEARTBEAT_TS)` — no message-queue latency.
+
+**Implementation: value-change detection, not timestamp comparison.** Dedicated Workers created from blob URLs have their own time origin (worker startup time ≈ page age at creation), not the page's navigation start. A naïve `performance.now() - heartbeat_ts` comparison on the main thread always sees a large positive delta (the page age when the worker was spawned), immediately exceeding `heartbeatTimeoutMs` and triggering spurious crash detection.
+
+The `HeartbeatMonitor` (`lifecycle/crash-recovery.ts`) avoids this by comparing consecutive SAB reads rather than comparing against wall time:
 
 ```typescript
+// Conceptual — simplified from actual createHeartbeatMonitor implementation
+let lastSeenHB = Atomics.load(header, HEARTBEAT_TS); // snapshot at start()
+let missedChecks = 0;
+const checksUntilTimeout = Math.ceil(heartbeatTimeoutMs / heartbeatIntervalMs);
+
 setInterval(() => {
-  const lastHB = Atomics.load(header, HEARTBEAT_TS);
-  if (performance.now() - lastHB > config.worker.heartbeatTimeoutMs) {
-    handleWorkerCrash('heartbeat-timeout');
+  const currentHB = Atomics.load(header, HEARTBEAT_TS);
+  if (currentHB !== lastSeenHB) {
+    lastSeenHB = currentHB;
+    missedChecks = 0;               // worker is alive — reset
+  } else {
+    missedChecks++;
+    if (missedChecks >= checksUntilTimeout) {
+      onCrash('heartbeat-timeout'); // fires exactly once
+    }
   }
-}, config.worker.heartbeatIntervalMs);
+}, heartbeatIntervalMs);
 ```
+
+Key properties of this design:
+- **Time-domain agnostic**: only checks whether the value changed, not what the value means
+- **Exact latency**: `start()` snapshots the current value immediately, so the first interval is a real check (no grace-period skip); actual timeout = `checksUntilTimeout × heartbeatIntervalMs`
+- **Idle-safe**: the inline-blob worker passes `heartbeatIntervalMs` as the `Atomics.waitAsync` timeout so the poll loop wakes up periodically even when no events arrive, preventing spurious crashes on idle recorders
+- **lastChangedAt()**: the monitor records a main-thread `performance.now()` timestamp each time a value change is detected, exposing it as `lastChangedAt()` so `RecorderStats.workerLastHeartbeatTs` is always in the main-thread time domain
 
 ### 2.3 Overflow Slab Protocol — CAS-Bounded Allocation
 
@@ -338,8 +359,9 @@ init:
   5. Main thread starts heartbeat monitoring (read HEARTBEAT_TS every heartbeatIntervalMs)
 
 heartbeat monitoring (main thread):
-  Read Atomics.load(header, HEARTBEAT_TS) at heartbeatIntervalMs.
-  If now - heartbeat_ts > heartbeatTimeoutMs:
+  Compare Atomics.load(header, HEARTBEAT_TS) against previous reading every heartbeatIntervalMs.
+  Value-change detection avoids worker/main-thread time-origin mismatch (see §2.2).
+  After ceil(heartbeatTimeoutMs / heartbeatIntervalMs) consecutive identical readings:
     → emit RecorderError('worker-crash', recoverable: true)
     → emit recorder-event-gap event into stream (player UI shows gap)
     → handleWorkerCrash('heartbeat-timeout')

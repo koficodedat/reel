@@ -39,6 +39,11 @@ export interface RecorderStats {
   eventCount: number;
   eventCountByType: Record<string, number>;
   workerStatus: 'alive' | 'dead' | 'unknown';
+  /**
+   * Main-thread performance.now() recorded when the worker last updated its heartbeat.
+   * Use `performance.now() - workerLastHeartbeatTs` to compute staleness.
+   * Null if not in the recording state or no heartbeat change has been observed yet.
+   */
   workerLastHeartbeatTs: number | null;
   storageQuotaUsed: number | null;
   storageQuotaTotal: number | null;
@@ -247,13 +252,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
 
     if (transport === 'sab' && sab !== null && sab2 !== null) {
-      newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId: sessionId!, startedAt: startedAt!, url: recordingUrl! });
-      // Refresh HEARTBEAT_TS synchronously from the main thread so the new
-      // HeartbeatMonitor does not see the stale timestamp from the crashed worker
-      // on its first check interval. The new worker processes 'init' asynchronously,
-      // so without this write, performance.now() - old_ts would immediately exceed
-      // heartbeatTimeoutMs and trigger another spurious crash.
-      if (header !== null) Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
+      newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId: sessionId!, startedAt: startedAt!, url: recordingUrl!, heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs });
     }
 
     heartbeatMonitor = createHeartbeatMonitor(header!, {
@@ -313,7 +312,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
           },
         );
 
-        worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId, startedAt, url: recordingUrl });
+        worker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId, startedAt, url: recordingUrl, heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs });
 
         heartbeatMonitor = createHeartbeatMonitor(header, {
           heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs,
@@ -691,9 +690,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     let workerStatus: 'alive' | 'dead' | 'unknown' = 'unknown';
     let workerLastHeartbeatTs: number | null = null;
     if (state === 'recording' && header !== null) {
-      workerLastHeartbeatTs = Atomics.load(header, HEARTBEAT_TS);
-      // Use the monitor's value-change tracker — direct timestamp comparison is unreliable
-      // because the worker's performance.now() uses a different time origin than the main thread.
+      // lastChangedAt() is in main-thread time: consumers can do performance.now() - workerLastHeartbeatTs.
+      // Direct SAB reads are not used here — the worker's performance.now() has a different time origin
+      // (blob URL worker startup ≠ page navigation start), making raw SAB timestamps meaningless on the main thread.
+      workerLastHeartbeatTs = heartbeatMonitor?.lastChangedAt() ?? null;
       workerStatus = (heartbeatMonitor?.isAlive() ?? true) ? 'alive' : 'dead';
     } else if (state === 'recording' && transport === 'message-channel' && spawnResult !== null) {
       workerStatus = 'alive';

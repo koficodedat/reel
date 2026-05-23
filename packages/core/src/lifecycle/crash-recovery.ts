@@ -13,6 +13,12 @@ export interface HeartbeatMonitor {
   stop(): void;
   /** True if the worker has sent at least one heartbeat and hasn't missed any recently. */
   isAlive(): boolean;
+  /**
+   * Main-thread performance.now() recorded the last time HEARTBEAT_TS changed.
+   * Use `performance.now() - heartbeatMonitor.lastChangedAt()` to compute staleness.
+   * Returns null if no change has been observed since the last start() call.
+   */
+  lastChangedAt(): number | null;
 }
 
 /**
@@ -32,6 +38,10 @@ export interface HeartbeatMonitor {
  * If the worker stops updating (crash, hang), the monitor fires after
  * Math.ceil(heartbeatTimeoutMs / heartbeatIntervalMs) consecutive identical
  * readings.
+ *
+ * Latency guarantee: start() snapshots HEARTBEAT_TS immediately, so the first
+ * interval counts as a real check. Actual timeout = exactly
+ * Math.ceil(heartbeatTimeoutMs / heartbeatIntervalMs) * heartbeatIntervalMs.
  */
 export function createHeartbeatMonitor(
   header: Int32Array,
@@ -42,22 +52,16 @@ export function createHeartbeatMonitor(
   let intervalId: ReturnType<typeof setInterval> | null = null;
   let fired = false;
   let missedChecks = 0;
-  let lastSeenHB: number | null = null;
+  let lastSeenHB = 0;
+  let hbChangedAt: number | null = null;
 
   function check(): void {
     if (fired) return;
     const currentHB = Atomics.load(header, HEARTBEAT_TS);
 
-    if (lastSeenHB === null) {
-      // First check after start(): snapshot the current value without counting it as a miss.
-      // This gives the worker one full heartbeatIntervalMs to write its first heartbeat after
-      // receiving 'init' before we start counting misses.
-      lastSeenHB = currentHB;
-      return;
-    }
-
     if (currentHB !== lastSeenHB) {
       lastSeenHB = currentHB;
+      hbChangedAt = performance.now();
       missedChecks = 0;
     } else {
       missedChecks++;
@@ -72,7 +76,11 @@ export function createHeartbeatMonitor(
     start(): void {
       fired = false;
       missedChecks = 0;
-      lastSeenHB = null;
+      hbChangedAt = null;
+      // Snapshot the current HEARTBEAT_TS immediately so the first interval fires
+      // a real comparison — no grace-period skip. This makes the actual timeout
+      // exactly checksUntilTimeout * heartbeatIntervalMs.
+      lastSeenHB = Atomics.load(header, HEARTBEAT_TS);
       intervalId = setInterval(check, heartbeatIntervalMs);
     },
     stop(): void {
@@ -82,9 +90,10 @@ export function createHeartbeatMonitor(
       }
     },
     isAlive(): boolean {
-      // Not yet initialized (no checks have run) — optimistically report alive.
-      if (lastSeenHB === null) return true;
       return missedChecks < checksUntilTimeout;
+    },
+    lastChangedAt(): number | null {
+      return hbChangedAt;
     },
   };
 }

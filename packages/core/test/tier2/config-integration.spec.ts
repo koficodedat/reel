@@ -30,7 +30,7 @@ test.describe('Config integration — Tier 2', () => {
     expect(threw).toBe(true);
   });
 
-  test('getStats() returns custom eventCount after track() calls', async ({ page }) => {
+  test('getStats() returns custom eventCount and alive workerStatus after track() calls', async ({ page }) => {
     await page.evaluate(() => window.__testHooks.createAndStart());
     await page.evaluate(() => {
       window.__testHooks.trackEvent('e1');
@@ -39,6 +39,7 @@ test.describe('Config integration — Tier 2', () => {
     });
     const stats = await page.evaluate(() => window.__testHooks.getStats());
     expect(stats.eventCountByType.custom).toBe(3);
+    expect(stats.workerStatus).toBe('alive');
     await page.evaluate(() => window.__testHooks.stop());
   });
 });
