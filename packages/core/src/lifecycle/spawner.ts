@@ -26,7 +26,7 @@ function getInlineBlobUrl(): string {
       // wakes up periodically to write a heartbeat even when no events arrive.
       // Without this, an idle recorder (no events) stops updating HEARTBEAT_TS and
       // the HeartbeatMonitor incorrectly detects a crash.
-      var heartbeatIntervalMs = e.data.heartbeatIntervalMs || 500;
+      var heartbeatIntervalMs = e.data.heartbeatIntervalMs ?? 500;
       Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));
       function poll() {
         Atomics.store(header, HEARTBEAT_TS, Math.floor(performance.now()));

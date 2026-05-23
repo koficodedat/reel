@@ -42,4 +42,34 @@ test.describe('Config integration — Tier 2', () => {
     expect(stats.workerStatus).toBe('alive');
     await page.evaluate(() => window.__testHooks.stop());
   });
+
+  test('getStats().workerLastHeartbeatTs is a main-thread timestamp within heartbeatTimeoutMs', async ({ page }) => {
+    // Use a short heartbeatIntervalMs so the monitor observes a value change quickly.
+    await page.evaluate(() =>
+      window.__testHooks.createAndStart({
+        worker: { heartbeatIntervalMs: 100, heartbeatTimeoutMs: 500 },
+      }),
+    );
+
+    // Wait for at least 2 heartbeat intervals to guarantee lastChangedAt() is set.
+    await page.waitForTimeout(250);
+
+    const result = await page.evaluate(() => {
+      const stats = window.__testHooks.getStats();
+      const now = performance.now();
+      const hbTs = (stats as import('/src/index.ts').RecorderStats).workerLastHeartbeatTs;
+      return {
+        workerLastHeartbeatTs: hbTs,
+        staleness: hbTs !== null ? now - hbTs : null,
+      };
+    });
+
+    // lastChangedAt() should be non-null — at least one heartbeat change observed.
+    expect(result.workerLastHeartbeatTs).not.toBeNull();
+    // Staleness must be non-negative (it's in the past) and well within the timeout.
+    expect(result.staleness).toBeGreaterThanOrEqual(0);
+    expect(result.staleness).toBeLessThan(500); // heartbeatTimeoutMs
+
+    await page.evaluate(() => window.__testHooks.stop());
+  });
 });

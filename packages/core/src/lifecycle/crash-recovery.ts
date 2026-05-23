@@ -11,7 +11,11 @@ export interface HeartbeatMonitorOptions {
 export interface HeartbeatMonitor {
   start(): void;
   stop(): void;
-  /** True if the worker has sent at least one heartbeat and hasn't missed any recently. */
+  /**
+   * True while fewer than checksUntilTimeout consecutive identical HEARTBEAT_TS readings
+   * have accumulated. Returns true optimistically from the moment start() is called until
+   * the monitor has seen enough missed checks to declare the worker dead.
+   */
   isAlive(): boolean;
   /**
    * Main-thread performance.now() recorded the last time HEARTBEAT_TS changed.

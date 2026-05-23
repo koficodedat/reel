@@ -1,5 +1,5 @@
 import { createRecorder } from '../../src/index.js';
-import type { SessionRecorderConfigInput } from '../../src/index.js';
+import type { SessionRecorderConfigInput, RecorderStats } from '../../src/index.js';
 
 declare global {
   interface Window {
@@ -9,7 +9,7 @@ declare global {
       discard(): Promise<void>;
       writeTestEvent(eventType: number): boolean;
       getState(): string;
-      getStats(): { state: string; eventCount: number; eventCountByType: Record<string, number> };
+      getStats(): RecorderStats | { state: string; eventCount: number; eventCountByType: Record<string, number> };
       injectCrash(): void;
       trackEvent(name: string): void;
     };
