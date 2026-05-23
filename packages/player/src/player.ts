@@ -408,10 +408,17 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           finish({});
         }
 
+        // True once we've received at least one 'events' message from the seek
+        // pump. An 'exhausted' before any events is a stale message from a
+        // pre-seek pumpChunks triggered by the 'consumed' we sent for the
+        // last chunk before seek started.
+        let seekEventsReceived = false;
+
         function seekHandler(e: MessageEvent): void {
           const msg = e.data as OutMsg;
 
           if (msg.type === 'events') {
+            seekEventsReceived = true;
             worker.postMessage({ type: 'consumed', chunkIndex: msg.chunkIndex });
 
             if (!targetReached) {
@@ -433,6 +440,12 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           }
 
           if (msg.type === 'exhausted') {
+            // Ignore stale 'exhausted' that arrives before the seek's own pump
+            // has started delivering events. This happens when 'consumed' is
+            // sent to the worker just before the 'seek' message, causing the
+            // worker's pre-seek pumpChunks to finish and emit 'exhausted'
+            // while the seek's pumpChunks hasn't started yet.
+            if (!seekEventsReceived) return;
             completeSeek();
             return;
           }

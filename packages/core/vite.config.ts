@@ -1,6 +1,31 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type Plugin } from 'vitest/config';
+
+/**
+ * Injects an importmap into every HTML page served by the Vite dev server so
+ * that bare-specifier dynamic imports like `import('@reel/player')` work in
+ * page.evaluate() calls — where Vite's alias transform does not apply because
+ * the JS is evaluated directly in the browser (not served as a Vite module).
+ */
+function importMapPlugin(): Plugin {
+  return {
+    name: 'reel-importmap',
+    transformIndexHtml(html) {
+      const importMap = JSON.stringify({
+        imports: {
+          '@reel/player': '/@fs' + new URL('../player/src/index.ts', import.meta.url).pathname,
+          '@reel/core': '/src/index.ts',
+        },
+      });
+      return html.replace(
+        '</head>',
+        `<script type="importmap">${importMap}</script>\n</head>`,
+      );
+    },
+  };
+}
 
 export default defineConfig({
+  plugins: [importMapPlugin()],
   resolve: {
     alias: {
       // Makes @reel/player importable from test harness pages served by the Vite dev server.

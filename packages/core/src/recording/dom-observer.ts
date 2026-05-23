@@ -139,7 +139,11 @@ export class DOMObserver {
     const nodeId = nodeRegistry.getId(node);
     const parentId = nodeRegistry.getId(parent as Element);
     const nextSiblingId = nextSibling ? nodeRegistry.getId(nextSibling as Element) : null;
-    const serialized = serializeElement(sanitized);
+    // Use serializeNode (not serializeElement) so that children already present
+    // on the node (assembled off-DOM before insertion) are captured in the
+    // node-added event. serializeElement only captures the element itself
+    // without children, which loses subtrees built off the document tree.
+    const serialized = serializeNode(node, this.blockSelectors, this.maskInputs, this.maskSelectors) ?? serializeElement(sanitized);
 
     // If attachShadow was called before insertion, include the shadow root now.
     if (node.shadowRoot && this.pendingShadowHosts.has(node)) {
