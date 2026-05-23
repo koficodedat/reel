@@ -12,7 +12,7 @@ test.describe('Worker ready timeout — Tier 2', () => {
       const src = `self.onmessage = function() {};`; // stays silent
       const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
 
-      const recorder = window.__recorder = (await import('../../src/index.js')).createRecorder({
+      const recorder = window.__recorder = (await import('/src/index.ts')).createRecorder({
         worker: {
           strategy: 'provided',
           factory: () => new Worker(url),

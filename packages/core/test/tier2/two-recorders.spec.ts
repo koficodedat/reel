@@ -33,7 +33,7 @@ test.describe('Two recorders on the same page — Tier 2', () => {
       // eventCountByType.custom is incremented only by track() calls; eventCount also
       // includes the DOM snapshot so eventCount !== 1 after a single track() call.
       const isolated =
-        a2Stats.eventCountByType?.custom === 1 && bStats.eventCountByType?.custom === 1;
+        a2Stats.eventCountByType.custom === 1 && bStats.eventCountByType.custom === 1;
 
       // Case 4: stopping both reaches 'stopped'
       await rA2.stop();

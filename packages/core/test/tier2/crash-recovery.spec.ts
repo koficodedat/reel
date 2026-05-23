@@ -13,7 +13,10 @@ test.describe('Crash detection and recovery', () => {
         self.onmessage = function(e) {
           if (!e.data || e.data.type !== 'init') return;
           var header = new Int32Array(e.data.sab, 0, 16);
-          // Write heartbeat periodically so monitor stays green
+          // Write an initial heartbeat synchronously on 'init' so the HeartbeatMonitor
+          // sees a non-zero HEARTBEAT_TS value at its first check and knows the worker is
+          // alive. The setInterval below then keeps updating it on the normal cadence.
+          Atomics.store(header, 3, Math.floor(performance.now()));
           setInterval(function() {
             Atomics.store(header, 3, Math.floor(performance.now()));
           }, 50);

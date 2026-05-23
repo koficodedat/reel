@@ -26,6 +26,10 @@ test.describe('stop() timeout — Tier 2', () => {
         self.onmessage = function(e) {
           if (!e.data || e.data.type !== 'init') return;
           const header = new Int32Array(e.data.sab, 0, 16);
+          // Keep writing HEARTBEAT_TS so the HeartbeatMonitor does not fire a crash
+          // before the stop timeout fires. The worker intentionally never posts
+          // 'worker-stopped' so the stop timeout fires instead.
+          Atomics.store(header, 3, Math.floor(performance.now()));
           setInterval(function() {
             Atomics.store(header, 3, Math.floor(performance.now()));
           }, 50);

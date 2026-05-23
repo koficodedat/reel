@@ -29,19 +29,32 @@ test.describe('recorder.discard() — Tier 2', () => {
   test('discard() removes session and chunks from IDB', async ({ page }) => {
     await page.evaluate(() => window.__testHooks.createAndStart());
 
-    // EventStore's upsertSession() is fire-and-forget from recorder.start().
-    // Poll until the session record appears so the post-discard assertion is not a race.
+    // Trigger a worker flush so buffered events (including the initial DOM snapshot) are
+    // written to IDB as a chunk. UnloadHandler's visibilitychange listener posts
+    // { type: 'flush' } to the worker, which calls EventStore.flush() → IDB write directly
+    // from the worker context. Override document.hidden first so the handler fires.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true, writable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      // Restore so the rest of the page behaves normally.
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true, writable: true });
+    });
+
+    // Poll until BOTH a session record AND at least one chunk appear in IDB.
+    // This is the meaningful precondition: verifies that discard() actually removes data,
+    // not that it does nothing to an already-empty store.
     await page.waitForFunction(() =>
       new Promise<boolean>((resolve) => {
         const req = indexedDB.open('reel', 1);
         req.onsuccess = () => {
           const db = req.result;
-          const tx = db.transaction('sessions', 'readonly');
-          let result = false;
-          const count = tx.objectStore('sessions').count();
-          count.onsuccess = () => { result = (count.result as number) >= 1; };
-          count.onerror = () => { result = false; };
-          tx.oncomplete = () => { db.close(); resolve(result); };
+          const tx = db.transaction(['sessions', 'chunks'], 'readonly');
+          const results = { sessions: 0, chunks: 0 };
+          const sc = tx.objectStore('sessions').count();
+          const cc = tx.objectStore('chunks').count();
+          sc.onsuccess = () => { results.sessions = sc.result as number; };
+          cc.onsuccess = () => { results.chunks = cc.result as number; };
+          tx.oncomplete = () => { db.close(); resolve(results.sessions >= 1 && results.chunks >= 1); };
           tx.onerror = () => { db.close(); resolve(false); };
         };
         req.onerror = () => resolve(false);
