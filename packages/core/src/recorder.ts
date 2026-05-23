@@ -438,7 +438,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
                 for (const p of payloads) { data.set(p, offset); offset += p.byteLength; }
                 await writeChunk(recoveryDb, recoveredSessionId, nextIndex, data);
                 if (typeof recoveredStartedAt === 'number') {
-                  await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '' }).catch(() => {});
+                  // stoppedAt is set to Date.now() at recovery time — the page unloaded so
+                  // the session is permanently stopped; this allows exportSession() to work.
+                  await upsertSession(recoveryDb, { sessionId: recoveredSessionId, startedAt: recoveredStartedAt, url: recoveredUrl ?? '', stoppedAt: Date.now() }).catch(() => {});
                 }
                 if (
                   recoveredMetadata &&

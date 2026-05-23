@@ -66,7 +66,7 @@ test.describe('pagehide recovery — Tier 2', () => {
       });
 
       await r2.stop();
-      return { markerBefore, markerAfter, sessionInIDB };
+      return { markerBefore, markerAfter, sessionInIDB, recoveredSessionId: sessionId };
     });
 
     // Test case 1: marker was written
@@ -78,5 +78,23 @@ test.describe('pagehide recovery — Tier 2', () => {
 
     // Test case 3: marker removed after recovery (not re-processed on next start)
     expect(result.markerAfter).toBeNull();
+
+    // Test case 4: data integrity — recovered session exports as a valid SREC file.
+    // The recovery scan now sets stoppedAt so exportSession() can produce the file.
+    const exportResult = await page.evaluate(async (sid) => {
+      const { createRecorder } = await import('/src/index.ts');
+      // createRecorder() in stopped state just to call exportSession on the shared IDB
+      const recorder = createRecorder({});
+      const bytes = await recorder.exportSession(sid);
+      return {
+        magic: Array.from(bytes.slice(0, 4)),
+        byteLength: bytes.byteLength,
+      };
+    }, result.recoveredSessionId);
+
+    // Magic bytes: 0x53 0x52 0x45 0x43 = "SREC"
+    expect(exportResult.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
+    // Must be non-trivially sized (header + at least one event chunk)
+    expect(exportResult.byteLength).toBeGreaterThan(50);
   });
 });
