@@ -15,6 +15,7 @@ export const EVENT_TYPE = {
   ERROR_          : 0x42,
   CUSTOM          : 0x43,
   SHADOW_ROOT     : 0x44,
+  RECORDING_GAP   : 0x45,
 } as const;
 
 const ENC = new TextEncoder();
@@ -502,6 +503,13 @@ export function encode(event: RecordingEvent): Uint8Array {
       encodeNode(w, event.shadowRoot);
       break;
     }
+    case 'recording-gap': {
+      eventTypeId = EVENT_TYPE.RECORDING_GAP;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      // reason is always 'worker-crash' (0x00) for now
+      w.u8(0x00);
+      break;
+    }
     default: {
       const _: never = event;
       throw new RangeError(`unknown event type: ${(event as RecordingEvent & { type: string }).type}`);
@@ -679,6 +687,10 @@ function decodeFromReader(r: Reader): RecordingEvent {
       const hostId = r.u32();
       const shadowRoot = decodeNode(r);
       return { type: 'shadow-root', hostId, shadowRoot, ts: tsRaw };
+    }
+    case EVENT_TYPE.RECORDING_GAP: {
+      r.u8(); // reason byte — always 0x00 ('worker-crash') for now
+      return { type: 'recording-gap', reason: 'worker-crash', ts: tsRaw };
     }
     default:
       throw new RangeError(

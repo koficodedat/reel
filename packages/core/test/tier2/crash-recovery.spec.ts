@@ -41,6 +41,12 @@ test.describe('Crash detection and recovery', () => {
 
     expect(await page.evaluate(() => window.__testHooks.getState())).toBe('recording');
 
+    // Register error listener before crash to capture error codes
+    await page.evaluate(() => {
+      (window as any).__crashErrors = [];
+      window.__recorder!.on('error', (e: any) => (window as any).__crashErrors.push(e.code));
+    });
+
     // Inject crash — terminates the current worker
     await page.evaluate(() => window.__testHooks.injectCrash());
 
@@ -49,6 +55,16 @@ test.describe('Crash detection and recovery', () => {
 
     // Should still be recording after automatic recovery
     expect(await page.evaluate(() => window.__testHooks.getState())).toBe('recording');
+
+    // Verify the error event fired with the correct code
+    const errorCodes = await page.evaluate(() => (window as any).__crashErrors as string[]);
+    expect(errorCodes).toContain('worker-crash');
+
+    // Verify the recording-gap event was emitted and counted in stats
+    const gapCount = await page.evaluate(() =>
+      window.__testHooks.getStats().eventCountByType['recording-gap'] ?? 0
+    );
+    expect(gapCount).toBeGreaterThanOrEqual(1);
 
     await page.evaluate(() => window.__testHooks.stop());
   });

@@ -63,6 +63,12 @@ export type ShadowRootEvent = {
   ts: number;
 };
 
+export type RecordingGapEvent = {
+  type: 'recording-gap';
+  reason: 'worker-crash';
+  ts: number;
+};
+
 export type FullSnapshotEvent = {
   type: 'full-snapshot';
   node: SerializedNode;
@@ -87,7 +93,7 @@ export type RecordingEvent =
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
   | ClipboardEvent_ | DragEvent_ | CSSInsertEvent | CSSDeleteEvent | CSSReplaceEvent
   | NetworkRequestEvent | ConsoleEvent | ErrorEvent_ | CustomEvent_
-  | ShadowRootEvent;
+  | ShadowRootEvent | RecordingGapEvent;
 
 export interface FormState {
   liveValue?: string;

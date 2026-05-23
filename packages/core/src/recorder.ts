@@ -226,6 +226,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     }
     respawnCount++;
     log('warn', 'worker-respawn', 'Respawning worker after crash', { respawnCount });
+    emit('error', new RecorderError('worker-crash', { reason, respawnCount }));
 
     heartbeatMonitor?.stop();
     crashedWorker.terminate();
@@ -262,6 +263,12 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     });
     heartbeatMonitor.start();
     isRespawning = false;
+
+    // Emit a recording-gap marker so the player can annotate the timeline and
+    // consumers can detect that a gap occurred in the event stream.
+    if (dispatcher) {
+      dispatcher.record({ type: 'recording-gap', reason: 'worker-crash', ts: performance.now() });
+    }
   }
 
   function start(): Promise<void> {
