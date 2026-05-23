@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.44.0",
+    "@reel/player": "workspace:*",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^24.0.0",
     "typescript": "^5.4.0",

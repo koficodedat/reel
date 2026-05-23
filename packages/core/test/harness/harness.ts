@@ -12,6 +12,8 @@ declare global {
       getStats(): RecorderStats | { state: string; eventCount: number; eventCountByType: Record<string, number> };
       injectCrash(): void;
       trackEvent(name: string): void;
+      getSessionId(): string | null;
+      exportCurrentSession(): Promise<Uint8Array>;
     };
     __recorder: ReturnType<typeof createRecorder> | null;
     __currentWorker: Worker | null;
@@ -66,6 +68,16 @@ window.__testHooks = {
 
   trackEvent(name: string): void {
     window.__recorder?.track(name);
+  },
+
+  getSessionId(): string | null {
+    return window.__recorder?.getStats().sessionId ?? null;
+  },
+
+  async exportCurrentSession(): Promise<Uint8Array> {
+    const sessionId = window.__recorder?.getStats().sessionId;
+    if (!sessionId) throw new Error('no active session to export');
+    return window.__recorder!.exportSession(sessionId);
   },
 };
 
