@@ -5,6 +5,8 @@ export default defineConfig({
     alias: {
       // Makes @reel/player importable from test harness pages served by the Vite dev server.
       '@reel/player': new URL('../player/src/index.ts', import.meta.url).pathname,
+      // Makes @reel/core importable from player worker code served via /@fs/ paths.
+      '@reel/core': new URL('./src/index.ts', import.meta.url).pathname,
     },
   },
   server: {
