@@ -1,11 +1,8 @@
-import { nodeRegistry, sanitizeNode, sanitizeAttribute, serializeAttributes } from './node-registry.js';
+import { nodeRegistry, sanitizeNode, sanitizeAttribute } from './node-registry.js';
 import { emit } from './emit.js';
 import { serializeNode } from './snapshot.js';
 import type { SerializedNode } from './events.js';
 
-function serializeElement(node: Element): SerializedNode {
-  return { nodeType: node.nodeType, tagName: node.tagName.toLowerCase(), attributes: serializeAttributes(node), nodeId: nodeRegistry.getId(node) };
-}
 
 export class DOMObserver {
   private observer: MutationObserver;
@@ -139,11 +136,9 @@ export class DOMObserver {
     const nodeId = nodeRegistry.getId(node);
     const parentId = nodeRegistry.getId(parent as Element);
     const nextSiblingId = nextSibling ? nodeRegistry.getId(nextSibling as Element) : null;
-    // Use serializeNode (not serializeElement) so that children already present
-    // on the node (assembled off-DOM before insertion) are captured in the
-    // node-added event. serializeElement only captures the element itself
-    // without children, which loses subtrees built off the document tree.
-    const serialized = serializeNode(node, this.blockSelectors, this.maskInputs, this.maskSelectors) ?? serializeElement(sanitized);
+    // Use serializeNode so that children already present on the node
+    // (assembled off-DOM before insertion) are captured in the node-added event.
+    const serialized = serializeNode(node, this.blockSelectors, this.maskInputs, this.maskSelectors)!;
 
     // If attachShadow was called before insertion, include the shadow root now.
     if (node.shadowRoot && this.pendingShadowHosts.has(node)) {

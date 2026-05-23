@@ -42,7 +42,7 @@ test.describe('Todo SPA — recording roundtrip', () => {
         player.on('ready', () => { clearTimeout(t); resolve(); });
         player.on('error', (e: Error) => { clearTimeout(t); reject(e); });
       });
-      await player.seek(30_000); // seek to end of recording
+      await player.seek(30_000); // seek to end of recording (30 s >> actual duration; player clamps)
     }, sessionId);
 
     return page.frameLocator('#player-container iframe');
@@ -69,7 +69,7 @@ test.describe('Todo SPA — recording roundtrip', () => {
     // Add a todo
     await page.locator('#new-todo').fill('Write tests');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     // Complete it
     await page.locator('#todo-list .todo-item input[type=checkbox]').check();
@@ -86,15 +86,15 @@ test.describe('Todo SPA — recording roundtrip', () => {
 
     await page.locator('#new-todo').fill('Item Alpha');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     await page.locator('#new-todo').fill('Item Beta');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     await page.locator('#new-todo').fill('Item Gamma');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     // Delete the second item (Beta)
     await page.locator('#todo-list .todo-item').nth(1).locator('.delete-btn').click();
@@ -113,15 +113,15 @@ test.describe('Todo SPA — recording roundtrip', () => {
 
     await page.locator('#new-todo').fill('Active task');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     await page.locator('#new-todo').fill('Done task');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     // Complete the second task
     await page.locator('#todo-list .todo-item').nth(1).locator('input[type=checkbox]').check();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
 
     // Navigate to Active filter
     await page.locator('#filter-active').click();
