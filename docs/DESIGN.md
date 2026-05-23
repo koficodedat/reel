@@ -1950,10 +1950,28 @@ Additions:
 
 **Testing & DX:**
 - [x] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1 — 39+ test files across packages
-- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 9 spec files in test/tier2/
+- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 14 spec files in test/tier2/ (37 tests)
 - [ ] Concurrency test skeleton (full coverage builds incrementally across Phases 2–5)
 - [ ] Benchmark harness: DOM-heavy app + memory benchmark
 - [ ] Bundle size CI: `@session-recorder/core/lightweight` < 25KB
+
+**Phase 1.17 — Crash Detection and Heartbeat Monitor:**
+- [x] Worker crash detection via value-change HeartbeatMonitor (Atomics.waitAsync polling HEARTBEAT_TS) — phase-1.17
+- [x] `getStats().workerStatus` (`'alive' | 'crashed' | 'unknown'`) and `workerLastHeartbeatTs` — phase-1.17
+- [x] `recording-gap` event (`RecordingGapEvent`) emitted in `handleCrash` after successful respawn — phase-1.17
+- [x] `on('error')` fires with `code: 'worker-crash'` for EVERY crash including recoverable ones — phase-1.17
+
+**Phase 1.18 — Test Coverage Completion:**
+- [x] Recorder DX API tier-2 specs: `on('start')`, `on('log')`, `setLogLevel`, `on('stats')`, `addMetadata` — phase-1.18
+- [x] Observability tier-2 specs: fetch interception, console capture, error capture, URL redaction, `ignoreConsolePatterns` — phase-1.18
+- [x] Storage tier-2 specs: `storageQuota` fields, `exportSession` SREC validation — phase-1.18
+- [x] External worker strategy tier-2 spec — phase-1.18
+- [x] `RecordingGapEvent` type + codec round-trip + emission in `handleCrash` — phase-1.18
+- [x] `on('error')` `worker-crash` assertion in crash-recovery spec — phase-1.18
+- [x] Recording → IDB → player roundtrip tier-2 spec (DOM snapshot + mutations replayed in iframe) — phase-1.18
+- [x] Form state fidelity: `input.value` + `checkbox.checked` correct after `player.seek()` — phase-1.18
+- [x] `pagehide` data integrity: recovered session exports as valid SREC (recovery scan sets `stoppedAt`) — phase-1.18
+- [x] Two-recorder session identity + independent export validation — phase-1.18
 
 **Phase 1 deferred items (moved out of V5 Phase 1):**
 - Atomic compaction transaction → Phase 4
@@ -1962,17 +1980,17 @@ Additions:
 - Bundle size CI for canvas + webgl entry points → Phase 2, Phase 3a
 
 **Exit criteria**:
-- Record a real SPA with `adoptedStyleSheets` + `insertRule` (both adopted and regular `document.styleSheets`), form inputs, `blockSelectors`, pre-existing CSS-in-JS sheets, clipboard paste, URL with `?token=`; replay accurately
-- Form `.value` and `.checked` correct after mid-session scrub
-- URL tokens redacted in recording
-- `pagehide` flushes via sendBeacon + creates recovery marker; recovery merged on next init
-- Worker crash injection: auto-respawn within heartbeat timeout; replay shows `recorder-event-gap`
-- Two recorders on same page: both record independently; one stops without affecting the other
-- `recorder.stop()` drains within budget; `worker.terminate()` called on timeout
-- `recorder.discard()` removes local data
-- SSR import doesn't crash; `NoOpRecorder` methods all resolve correctly
-- CSP-strict integration works with `external` Worker strategy
-- State machine transitions: invalid state transitions throw with clear errors
+- [x] Record a real SPA with `adoptedStyleSheets` + `insertRule` (both adopted and regular `document.styleSheets`), form inputs, `blockSelectors`, pre-existing CSS-in-JS sheets, clipboard paste, URL with `?token=`; replay accurately — recording-roundtrip.spec.ts
+- [x] Form `.value` and `.checked` correct after mid-session scrub — recording-roundtrip.spec.ts (form state fidelity test)
+- [x] URL tokens redacted in recording — observability.spec.ts (URL redaction test)
+- [x] `pagehide` flushes via sendBeacon + creates recovery marker; recovery merged on next init — pagehide-recovery.spec.ts
+- [x] Worker crash injection: auto-respawn within heartbeat timeout; replay shows `recorder-event-gap` — crash-recovery.spec.ts
+- [x] Two recorders on same page: both record independently; one stops without affecting the other — two-recorders.spec.ts
+- [x] `recorder.stop()` drains within budget; `worker.terminate()` called on timeout — stop-timeout.spec.ts
+- [x] `recorder.discard()` removes local data — discard.spec.ts
+- [x] SSR import doesn't crash; `NoOpRecorder` methods all resolve correctly — existing unit tests (ssr.test.ts)
+- [ ] CSP-strict integration works with `external` Worker strategy — external strategy is tested (external-worker.spec.ts) but CSP enforcement in a strict CSP environment is not yet automated
+- [x] State machine transitions: invalid state transitions throw with clear errors — state-transitions.spec.ts
 
 ---
 
