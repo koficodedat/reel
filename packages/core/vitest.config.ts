@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     pool: 'forks',
-    exclude: ['test/tier2/**', 'test/recording/**', 'node_modules/**'],
+    exclude: ['test/tier2/**', 'test/tier3/**', 'test/recording/**', 'node_modules/**'],
     setupFiles: ['test/setup/idb.ts'],
     fakeTimers: {
       // Exclude setImmediate so fake-indexeddb (which uses setImmediate for scheduling)
