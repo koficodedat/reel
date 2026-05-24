@@ -104,7 +104,19 @@ export class EventCapturer {
   private handleInput = (e: Event): void => {
     const target = e.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!target) return;
-    const value = shouldMaskValue(target, this.config.privacy.maskInputs, this.config.privacy.maskSelectors) ? '***' : (target.value ?? '');
+    const isMasked = shouldMaskValue(target, this.config.privacy.maskInputs, this.config.privacy.maskSelectors);
+    let value: string;
+    if (isMasked) {
+      value = '***';
+    } else {
+      const inputEl = target as HTMLInputElement;
+      const inputType = inputEl.type?.toLowerCase();
+      if (inputType === 'checkbox' || inputType === 'radio') {
+        value = String(inputEl.checked);
+      } else {
+        value = target.value ?? '';
+      }
+    }
     emit({ type: 'input', targetNodeId: nodeRegistry.getId(target), value, ts: (e as InputEvent).timeStamp });
   };
 

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Registration — Reel Fixture</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f0f2f5; padding: 2rem; }
+    .card { background: #fff; border-radius: 12px; border: 1px solid #e5e7eb; padding: 2rem; max-width: 480px; margin: 0 auto; }
+    h1 { font-size: 1.5rem; color: #111827; margin-bottom: 1.5rem; }
+
+    .form-group { margin-bottom: 1.25rem; }
+    .form-group label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 500; color: #374151; }
+    .form-group input[type=text],
+    .form-group input[type=email],
+    .form-group select,
+    .form-group textarea {
+      width: 100%; padding: 0.5rem 0.75rem;
+      border: 1.5px solid #d1d5db; border-radius: 8px;
+      font-size: 1rem; font-family: inherit; outline: none; background: #fff;
+    }
+    .form-group input:focus,
+    .form-group select:focus,
+    .form-group textarea:focus { border-color: #4f46e5; }
+    .form-group input.invalid,
+    .form-group select.invalid { border-color: #ef4444; }
+
+    .error-msg { font-size: 0.8125rem; color: #ef4444; margin-top: 0.25rem; display: none; }
+    .error-msg.show { display: block; }
+
+    .radio-group { display: flex; gap: 1.5rem; }
+    .radio-group label { display: flex; align-items: center; gap: 0.375rem; font-weight: normal; margin: 0; }
+
+    .checkbox-row { display: flex; align-items: center; gap: 0.5rem; }
+    .checkbox-row input { width: 16px; height: 16px; accent-color: #4f46e5; }
+    .checkbox-row label { font-size: 0.875rem; color: #374151; font-weight: normal; margin: 0; }
+
+    .submit-btn {
+      width: 100%; padding: 0.75rem; background: #4f46e5; color: #fff;
+      border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; margin-top: 0.5rem;
+    }
+    .submit-btn:hover { background: #4338ca; }
+
+    #success-banner {
+      display: none; padding: 1rem; background: #d1fae5; border: 1px solid #6ee7b7;
+      border-radius: 8px; color: #065f46; margin-top: 1rem; text-align: center;
+    }
+
+    #player-container { margin-top: 3rem; width: 800px; height: 600px; position: relative; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Create your account</h1>
+    <form id="reg-form" novalidate>
+      <div class="form-group">
+        <label for="fullname">Full name</label>
+        <input type="text" id="fullname" name="fullname" autocomplete="off" placeholder="Jane Smith">
+        <div class="error-msg" id="fullname-err">Full name is required.</div>
+      </div>
+      <div class="form-group">
+        <label for="email">Email address</label>
+        <input type="email" id="email" name="email" autocomplete="off" placeholder="jane@example.com">
+        <div class="error-msg" id="email-err">A valid email address is required.</div>
+      </div>
+      <div class="form-group">
+        <label for="country">Country</label>
+        <select id="country" name="country">
+          <option value="">Select a country…</option>
+          <option value="us">United States</option>
+          <option value="gb">United Kingdom</option>
+          <option value="ca">Canada</option>
+          <option value="au">Australia</option>
+          <option value="de">Germany</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Plan</label>
+        <div class="radio-group">
+          <label><input type="radio" name="plan" value="starter" id="plan-starter"> Starter</label>
+          <label><input type="radio" name="plan" value="pro" id="plan-pro"> Pro</label>
+          <label><input type="radio" name="plan" value="team" id="plan-team"> Team</label>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="bio">Short bio <span style="color:#9ca3af;font-weight:normal">(optional)</span></label>
+        <textarea id="bio" name="bio" rows="3" placeholder="Tell us about yourself…"></textarea>
+      </div>
+      <div class="form-group">
+        <div class="checkbox-row">
+          <input type="checkbox" id="newsletter" name="newsletter">
+          <label for="newsletter">Subscribe to product updates</label>
+        </div>
+      </div>
+      <button type="submit" class="submit-btn">Create account</button>
+    </form>
+    <div id="success-banner">Account created! Welcome aboard.</div>
+  </div>
+  <div id="player-container"></div>
+
+  <script>
+    const form = document.getElementById('reg-form');
+
+    function setValid(id, errId, valid) {
+      const el = document.getElementById(id);
+      const msg = document.getElementById(errId);
+      if (valid) {
+        el.classList.remove('invalid');
+        msg.classList.remove('show');
+      } else {
+        el.classList.add('invalid');
+        msg.classList.add('show');
+      }
+      return valid;
+    }
+
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const name = document.getElementById('fullname').value.trim();
+      const email = document.getElementById('email').value.trim();
+      let ok = true;
+      ok = setValid('fullname', 'fullname-err', name.length > 0) && ok;
+      ok = setValid('email', 'email-err', email.includes('@') && email.includes('.')) && ok;
+      if (ok) {
+        form.style.display = 'none';
+        document.getElementById('success-banner').style.display = 'block';
+      }
+    });
+  </script>
+</body>
+</html>
