@@ -94,6 +94,12 @@ export class DOMObserver {
     for (const record of records) {
       if (record.type === 'childList') {
         for (const node of record.removedNodes) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (nodeRegistry.has(node)) {
+              emit({ type: 'node-removed', nodeId: nodeRegistry.getId(node) });
+            }
+            continue;
+          }
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           const el = node as Element;
           if (!nodeRegistry.has(el)) continue;
@@ -108,6 +114,20 @@ export class DOMObserver {
           }
         }
         for (const node of record.addedNodes) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            const text = node as Text;
+            const parent = text.parentElement;
+            if (parent?.tagName === 'SCRIPT' || parent?.tagName === 'STYLE') continue;
+            const serialized = {
+              nodeType: 3 as const,
+              textContent: text.data,
+              nodeId: nodeRegistry.getId(text),
+            };
+            const parentId = nodeRegistry.getId(record.target as Node);
+            const nextSiblingId = record.nextSibling ? nodeRegistry.getId(record.nextSibling) : null;
+            emit({ type: 'node-added', nodeId: serialized.nodeId, parentId, nextSiblingId, serialized });
+            continue;
+          }
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           this.handleNodeAdded(node as Element, record.target, record.nextSibling);
         }
