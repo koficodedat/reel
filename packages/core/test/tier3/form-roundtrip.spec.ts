@@ -63,6 +63,7 @@ test.describe('Form — recording roundtrip', () => {
     await expect(iframe.locator('#country')).toHaveValue('ca');
     await expect(iframe.locator('#plan-pro')).toBeChecked();
     await expect(iframe.locator('#plan-starter')).not.toBeChecked();
+    await expect(iframe.locator('#plan-team')).not.toBeChecked();
   });
 
   test('checkbox and textarea are replayed correctly', async ({ page }) => {

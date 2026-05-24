@@ -197,17 +197,26 @@ describe('DomReplayer — mutations', () => {
     expect(el.checked).toBe(false);
   });
 
-  it('input: sets selectedIndex on a select element', () => {
+  it('input: sets checked on a radio input', () => {
+    const radio: SerializedNode = { nodeType: 1, nodeId: 67, tagName: 'input', attributes: { type: 'radio', name: 'plan' } };
+    replayer.apply({ type: 'node-added', nodeId: 67, parentId: 3, nextSiblingId: null, serialized: radio });
+    replayer.apply({ type: 'input', targetNodeId: 67, value: 'true', ts: 100 });
+    const el = iframe.contentDocument!.querySelector('input[type="radio"]') as HTMLInputElement;
+    expect(el.checked).toBe(true);
+  });
+
+  it('input: sets value on a select element (value-string contract)', () => {
     const select: SerializedNode = {
       nodeType: 1, nodeId: 62, tagName: 'select',
       childNodes: [
-        { nodeType: 1, nodeId: 63, tagName: 'option', childNodes: [{ nodeType: 3, nodeId: 64, textContent: 'A' }] },
-        { nodeType: 1, nodeId: 65, tagName: 'option', childNodes: [{ nodeType: 3, nodeId: 66, textContent: 'B' }] },
+        { nodeType: 1, nodeId: 63, tagName: 'option', attributes: { value: 'opt-a' }, childNodes: [{ nodeType: 3, nodeId: 64, textContent: 'A' }] },
+        { nodeType: 1, nodeId: 65, tagName: 'option', attributes: { value: 'opt-b' }, childNodes: [{ nodeType: 3, nodeId: 66, textContent: 'B' }] },
       ],
     };
     replayer.apply({ type: 'node-added', nodeId: 62, parentId: 3, nextSiblingId: null, serialized: select });
-    replayer.apply({ type: 'input', targetNodeId: 62, value: '1', ts: 100 });
+    replayer.apply({ type: 'input', targetNodeId: 62, value: 'opt-b', ts: 100 });
     const el = iframe.contentDocument!.querySelector('select') as HTMLSelectElement;
+    expect(el.value).toBe('opt-b');
     expect(el.selectedIndex).toBe(1);
   });
 

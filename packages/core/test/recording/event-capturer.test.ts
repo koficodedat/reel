@@ -66,6 +66,39 @@ describe('EventCapturer — input events', () => {
     const ev = events.find(e => e.type === 'input');
     expect(ev).toBeDefined();
   });
+
+  it('emits value: "true" for a checked checkbox', () => {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = true;
+    document.body.appendChild(cb);
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('true');
+  });
+
+  it('emits value: "false" for an unchecked checkbox', () => {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = false;
+    document.body.appendChild(cb);
+    cb.dispatchEvent(new Event('change', { bubbles: true }));
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('false');
+  });
+
+  it('emits value: "true" for a selected radio input', () => {
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.checked = true;
+    document.body.appendChild(radio);
+    radio.dispatchEvent(new Event('change', { bubbles: true }));
+    const ev = events.find(e => e.type === 'input');
+    expect(ev).toBeDefined();
+    if (ev?.type === 'input') expect(ev.value).toBe('true');
+  });
 });
 
 describe('EventCapturer — focus events', () => {
