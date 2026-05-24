@@ -58,6 +58,57 @@ describe('DOMObserver — childList', () => {
   });
 });
 
+describe('DOMObserver — text node childList', () => {
+  it('emits node-added with nodeType 3 and textContent when a text node is added', async () => {
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+    events.length = 0;
+
+    div.textContent = 'hello';
+    await Promise.resolve();
+
+    const ev = events.find(e => e.type === 'node-added' && e.serialized?.nodeType === 3);
+    expect(ev).toBeDefined();
+    if (ev?.type === 'node-added') {
+      expect(ev.serialized.nodeType).toBe(3);
+      expect((ev.serialized as any).textContent).toBe('hello');
+      expect(ev.parentId).toBeDefined();
+    }
+
+    document.body.removeChild(div);
+  });
+
+  it('emits node-removed when a text node is removed', async () => {
+    // Append the empty div first so the observer tracks it
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    await Promise.resolve();
+
+    // Now set textContent — MutationObserver fires with the text node in addedNodes
+    events.length = 0;
+    div.textContent = 'hello';
+    await Promise.resolve();
+
+    const addedEv = events.find(e => e.type === 'node-added' && e.serialized?.nodeType === 3);
+    expect(addedEv).toBeDefined();
+    const textNodeId = addedEv!.nodeId;
+
+    // Clear textContent — MutationObserver fires with the text node in removedNodes
+    events.length = 0;
+    div.textContent = '';
+    await Promise.resolve();
+
+    const removedEv = events.find(e => e.type === 'node-removed');
+    expect(removedEv).toBeDefined();
+    if (removedEv?.type === 'node-removed') {
+      expect(removedEv.nodeId).toBe(textNodeId);
+    }
+
+    document.body.removeChild(div);
+  });
+});
+
 describe('DOMObserver — attributes', () => {
   it('emits attr-change for clean attribute mutations', async () => {
     const div = document.createElement('div');

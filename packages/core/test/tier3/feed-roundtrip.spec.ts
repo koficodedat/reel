@@ -71,7 +71,7 @@ test.describe('News feed SPA — navigation roundtrip', () => {
 
     // Navigate to article 3, then back
     await page.locator('.article-card').nth(2).locator('.read-more').click();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(200);
     await page.locator('.back-link').click();
     await page.waitForTimeout(200);
 

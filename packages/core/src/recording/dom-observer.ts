@@ -124,7 +124,7 @@ export class DOMObserver {
               nodeId: nodeRegistry.getId(text),
             };
             const parentId = nodeRegistry.getId(record.target as Node);
-            const nextSiblingId = record.nextSibling ? nodeRegistry.getId(record.nextSibling) : null;
+            const nextSiblingId = text.nextSibling ? nodeRegistry.getId(text.nextSibling) : null;
             emit({ type: 'node-added', nodeId: serialized.nodeId, parentId, nextSiblingId, serialized });
             continue;
           }
