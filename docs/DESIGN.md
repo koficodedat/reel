@@ -1950,7 +1950,7 @@ Additions:
 
 **Testing & DX:**
 - [x] Unit test harness (Vitest); coverage for all Phase 1 units per §14.1 — 39+ test files across packages
-- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 14 spec files in test/tier2/ (37 tests)
+- [x] Integration test harness (Playwright); Phase 1 scenarios per §14.2 — playwright.config.ts + 14 spec files in test/tier2/ (37 tests) + 5 visual spec files in test/tier3/ (18 tests) using real worker pipeline and frameLocator iframe assertions
 - [ ] Concurrency test skeleton (full coverage builds incrementally across Phases 2–5)
 - [ ] Benchmark harness: DOM-heavy app + memory benchmark
 - [ ] Bundle size CI: `@session-recorder/core/lightweight` < 25KB
@@ -1972,6 +1972,16 @@ Additions:
 - [x] Form state fidelity: `input.value` + `checkbox.checked` correct after `player.seek()` — phase-1.18
 - [x] `pagehide` data integrity: recovered session exports as valid SREC (recovery scan sets `stoppedAt`) — phase-1.18
 - [x] Two-recorder session identity + independent export validation — phase-1.18
+
+**Phase 1.19 — Visual Playwright Fixture Tests:**
+- [x] Playwright config: trace + screenshot capture, expanded testDir to include test/tier3/ — phase-1.19
+- [x] Real worker pipeline verified: strategy: 'external' + /src/worker/worker.ts writes full IDB session without manual seeding — phase-1.19
+- [x] Todo SPA fixture (hash routing, CRUD, checkbox, filter) + visual roundtrip spec (4 tests) — phase-1.19
+- [x] Form gauntlet fixture (text, email, select, radio, checkbox, textarea, validation) + visual spec (5 tests) — phase-1.19
+- [x] News feed SPA fixture (hash routing, card navigation, article detail, back navigation) + visual spec (3 tests) — phase-1.19
+- [x] Mutations stress fixture (add/remove/clear/shuffle rapid DOM mutations) + visual spec (5 tests) — phase-1.19
+- [x] All tier3 specs use page.frameLocator() for iframe assertions — visible in Playwright trace viewer and --ui mode — phase-1.19
+- [x] Bug fixes surfaced by visual specs: off-DOM subtree serialization, text node childList mutations, player seek race condition, checkbox/radio value encoding, select replay by value string — phase-1.19
 
 **Phase 1 deferred items (moved out of V5 Phase 1):**
 - Atomic compaction transaction → Phase 4
