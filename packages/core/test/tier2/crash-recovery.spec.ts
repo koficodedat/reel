@@ -25,7 +25,7 @@ test.describe('Crash detection and recovery', () => {
           strategy: 'provided',
           factory: () => {
             const w = new Worker(url);
-            window.__currentWorker = w;
+            window.__currentWorker = w; // injectCrash() uses this to terminate the worker
             return w;
           },
           heartbeatIntervalMs: 100,
@@ -45,13 +45,13 @@ test.describe('Crash detection and recovery', () => {
 
     await page.evaluate(() => window.__testHooks.injectCrash());
 
-    // Wait for recovery — event-driven (error fires before state returns to 'recording')
+    // Wait for the recorder to recover — state returns to 'recording' once the new worker is ready
     await page.waitForFunction(
       () => window.__testHooks.getState() === 'recording',
       { timeout: 2000 },
     );
 
-    // Wait for the worker-crash error event to be captured in the listener
+    // The worker-crash error event can fire after the state recovers; poll until the listener captures it
     await page.waitForFunction(
       () => ((window as any).__crashErrors as string[]).length > 0,
       { timeout: 1000 },
@@ -76,11 +76,6 @@ test.describe('Crash detection and recovery', () => {
       ts1,
       { timeout: 1000 },
     );
-
-    const ts2 = await page.evaluate(
-      () => window.__testHooks.getStats().workerLastHeartbeatTs ?? 0,
-    );
-    expect(ts2).toBeGreaterThan(ts1);
 
     await page.evaluate(() => window.__testHooks.stop());
   });
