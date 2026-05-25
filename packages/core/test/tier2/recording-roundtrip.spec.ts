@@ -598,8 +598,10 @@ test.describe('Recording roundtrip — Tier 2', () => {
       // Second seek to 350ms — both events applied, coalesce keeps last value ('Bob')
       await player.seek(350);
 
-      // Re-query after seek resets the document again
-      const afterSecondSeek = (iframeDoc.getElementById('name-input') as HTMLInputElement | null)?.value ?? null;
+      // Re-query contentDocument after seek — seek resets the document, so the old
+      // iframeDoc reference may be stale; always refresh via iframe.contentDocument.
+      const iframeDoc2 = iframe.contentDocument;
+      const afterSecondSeek = (iframeDoc2?.getElementById('name-input') as HTMLInputElement | null)?.value ?? null;
 
       player.destroy();
 
