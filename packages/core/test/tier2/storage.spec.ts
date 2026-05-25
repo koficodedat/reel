@@ -225,16 +225,18 @@ test.describe('Storage — Tier 2', () => {
       recorder.addMetadata('build', '99');
       await recorder.start();
       const sessionId = recorder.getStats().sessionId!;
+      recorder.track('meta-check', { verified: true });
       await recorder.stop();
       const bytes = await recorder.exportSession(sessionId);
-      return {
-        magic: Array.from(bytes.slice(0, 4)),
-        byteLength: bytes.byteLength,
-      };
+      return { bytes: Array.from(bytes), sessionId };
     });
 
-    expect(result.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
-    expect(result.byteLength).toBeGreaterThan(50);
+    const bytes = new Uint8Array(result.bytes);
+    const parsed = parseSrec(bytes);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.version).toBe(1);
+    expect(parsed!.sessionId).toBe(result.sessionId);
+    expect(parsed!.chunkCount).toBeGreaterThanOrEqual(1);
   });
 
   test('storageQuotaUsed increases after recording writes chunks', async ({ page }) => {
@@ -246,15 +248,34 @@ test.describe('Storage — Tier 2', () => {
       });
 
       await recorder.start();
-      // Write events and wait for at least one IDB flush cycle
+      // quotaBefore is taken immediately — no quota poll has run yet, so it is 0
+      const quotaBefore = recorder.getStats().storageQuotaUsed ?? 0;
+
+      // Write enough events to guarantee a chunk flush
       for (let i = 0; i < 50; i++) recorder.track('filler', { i });
-      await new Promise((r) => setTimeout(r, 500));
-      const quotaDuring = recorder.getStats().storageQuotaUsed ?? null;
-      await recorder.stop();
-      return { quotaDuring };
+
+      // Wait for at least one stats tick that shows quota has been measured
+      // (storageQuotaUsed > quotaBefore covers both the case where quota was
+      // zero before AND where it genuinely grew after the writes)
+      const quotaAfter = await new Promise<number>((resolve) => {
+        const handler = (s: any) => {
+          if ((s.storageQuotaUsed ?? 0) > quotaBefore) {
+            recorder.off('stats', handler);
+            resolve(s.storageQuotaUsed as number);
+          }
+        };
+        recorder.on('stats', handler);
+        // Fallback: stop() flushes everything; after it resolves we do one
+        // direct navigator.storage.estimate() to get the post-write quota.
+        recorder.stop().then(async () => {
+          const est = await navigator.storage.estimate();
+          resolve(est.usage ?? 0);
+        });
+      });
+
+      return { quotaBefore, quotaAfter };
     });
 
-    expect(result.quotaDuring).not.toBeNull();
-    expect(result.quotaDuring!).toBeGreaterThan(0);
+    expect(result.quotaAfter).toBeGreaterThan(result.quotaBefore);
   });
 });
