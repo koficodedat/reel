@@ -79,32 +79,15 @@ test.describe('pagehide recovery — Tier 2', () => {
     // Test case 3: marker removed after recovery (not re-processed on next start)
     expect(result.markerAfter).toBeNull();
 
-    // Test case 4: data integrity — recovered session exports as a valid SREC file.
+    // Test case 4: data integrity — recovered session exports as a valid SREC file with at least one chunk.
     // The recovery scan now sets stoppedAt so exportSession() can produce the file.
     const exportResult = await page.evaluate(async (sid) => {
       const { createRecorder } = await import('/src/index.ts');
-      // createRecorder() in stopped state just to call exportSession on the shared IDB
       const recorder = createRecorder({});
       const bytes = await recorder.exportSession(sid);
-      return {
-        magic: Array.from(bytes.slice(0, 4)),
-        byteLength: bytes.byteLength,
-      };
-    }, result.recoveredSessionId);
+      const view = new DataView(bytes.buffer); // bytes.buffer is a fresh allocation from assembleReelFile — byteOffset is 0
 
-    // Magic bytes: 0x53 0x52 0x45 0x43 = "SREC"
-    expect(exportResult.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
-    // Must be non-trivially sized (header + at least one event chunk)
-    expect(exportResult.byteLength).toBeGreaterThan(50);
-
-    // Verify at least one chunk survived into the recovered IDB session
-    const chunkCount = await page.evaluate(async (sid) => {
-      const { createRecorder } = await import('/src/index.ts');
-      const recorder = createRecorder({});
-      const bytes = await recorder.exportSession(sid);
-      const view = new DataView(bytes.buffer);
-
-      // Walk the SREC header to find chunkCount
+      // Walk the SREC header to extract chunkCount
       // Layout: 4(magic) + 1(version) + 1(sessionIdLen) + N(sessionId)
       //       + 8(startedAt) + 8(stoppedAt) + 2(urlLen) + M(url) + 4(chunkCount)
       let offset = 4 + 1; // skip magic + version
@@ -113,10 +96,20 @@ test.describe('pagehide recovery — Tier 2', () => {
       offset += 8 + 8;           // skip startedAt + stoppedAt
       const urlLen = view.getUint16(offset); offset += 2;
       offset += urlLen;          // skip url bytes
-      const count = view.getUint32(offset);
-      return count;
+      const chunkCount = view.getUint32(offset);
+
+      return {
+        magic: Array.from(bytes.slice(0, 4)),
+        byteLength: bytes.byteLength,
+        chunkCount,
+      };
     }, result.recoveredSessionId);
 
-    expect(chunkCount).toBeGreaterThanOrEqual(1);
+    // Magic bytes: 0x53 0x52 0x45 0x43 = "SREC"
+    expect(exportResult.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
+    // Must be non-trivially sized (header + at least one event chunk)
+    expect(exportResult.byteLength).toBeGreaterThan(50);
+    // At least one chunk must have survived into the recovered IDB session
+    expect(exportResult.chunkCount).toBeGreaterThanOrEqual(1);
   });
 });
