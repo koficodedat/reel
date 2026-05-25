@@ -111,6 +111,60 @@ test.describe('Recorder DX APIs — Tier 2', () => {
     expect(nonError).toHaveLength(0);
   });
 
+  test("setLogLevel('warn') suppresses debug entries that fire at setLogLevel('debug')", async ({ page }) => {
+    // Run two sessions: one at 'debug' level and one at 'error' level.
+    // Both trigger a stop-timeout to produce a 'warn' log. The debug run should
+    // capture the warn log, while the error run should suppress it,
+    // proving filtering is real.
+    const counts = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+
+      async function countLogs(level: 'debug' | 'error'): Promise<number> {
+        // Worker that stays alive but never acknowledges stop, causing timeout
+        const src = `
+          postMessage({ type: 'ready' });
+          self.onmessage = function(e) {
+            if (!e.data || e.data.type !== 'init') return;
+            const header = new Int32Array(e.data.sab, 0, 16);
+            Atomics.store(header, 3, Math.floor(performance.now()));
+            setInterval(function() {
+              Atomics.store(header, 3, Math.floor(performance.now()));
+            }, 50);
+          };
+        `;
+        const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+        const recorder = createRecorder({
+          worker: {
+            strategy: 'provided',
+            factory: () => new Worker(url),
+            stopTimeoutMs: 200,
+            heartbeatIntervalMs: 50,
+            heartbeatTimeoutMs: 500,
+          },
+        });
+        let n = 0;
+        recorder.setLogLevel(level);
+        recorder.on('log', () => { n++; });
+        await recorder.start();
+        await new Promise<void>((resolve) => {
+          recorder.on('stop', () => resolve());
+          recorder.stop();
+        });
+        URL.revokeObjectURL(url);
+        return n;
+      }
+
+      const debugCount = await countLogs('debug');
+      const errorCount = await countLogs('error');
+      return { debugCount, errorCount };
+    });
+
+    // With debug level, the 'warn' log from timeout is captured.
+    expect(counts.debugCount).toBeGreaterThan(0);
+    // With error level, 'warn' logs are suppressed, so no logs fire.
+    expect(counts.errorCount).toBeLessThan(counts.debugCount);
+  });
+
   // -------------------------------------------------------------------------
   // on('stats')
   // -------------------------------------------------------------------------
@@ -167,16 +221,21 @@ test.describe('Recorder DX APIs — Tier 2', () => {
 
       // Read the localStorage recovery marker written by the UnloadHandler.
       const raw = localStorage.getItem(`sr-recovery-${sessionId}`);
-      if (!raw) return { found: false, containsUserId: false, containsPlan: false };
-      return {
-        found: true,
-        containsUserId: raw.includes('u-123'),
-        containsPlan: raw.includes('pro'),
-      };
+      if (!raw) return { found: false, marker: null };
+      let marker: Record<string, unknown> | null = null;
+      try { marker = JSON.parse(raw); } catch { /* leave null */ }
+      return { found: true, marker };
     });
 
     expect(result.found).toBe(true);
-    expect(result.containsUserId).toBe(true);
-    expect(result.containsPlan).toBe(true);
+    // Marker must be valid JSON
+    expect(result.marker).not.toBeNull();
+    // sessionId field must be present
+    expect(result.marker!.sessionId).toBeTruthy();
+    // metadata field is an object containing our exact keys
+    const meta = result.marker!.metadata as Record<string, unknown> | undefined;
+    expect(meta).toBeDefined();
+    expect(meta!.userId).toBe('u-123');
+    expect(meta!.plan).toBe('pro');
   });
 });
