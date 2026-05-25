@@ -53,25 +53,43 @@ test.describe('Observability capture — Tier 2', () => {
     expect(stats.eventCountByType['error']).toBeGreaterThanOrEqual(1);
   });
 
-  test('URL redaction config: network-request events are still captured when redactUrlParams is set', async ({ page }) => {
-    // URL parameter content redaction is tested at the unit level (privacy-utils.test.ts).
-    // This E2E test verifies that enabling redactUrlParams does NOT prevent network-request
-    // events from being captured — i.e. the recorder correctly applies the config and
-    // continues to emit network events with sensitive params removed (not filtering them out).
-    const stats = await page.evaluate(async () => {
+  test('redactUrlParams: token value is absent from the recorded SREC payload', async ({ page }) => {
+    const result = await page.evaluate(async () => {
       const { createRecorder } = await import('/src/index.ts');
       const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
         privacy: { redactUrlParams: ['token'] },
       });
       await recorder.start();
+      const sessionId = recorder.getStats().sessionId!;
+      // Fire a fetch with a sensitive token in the URL
       await fetch('/test/harness/index.html?token=supersecret&page=1').catch(() => {});
-      const s = recorder.getStats();
+      // Add a small delay to ensure the worker has time to process
+      await new Promise((r) => setTimeout(r, 100));
       await recorder.stop();
-      return s;
+
+      // Export SREC and scan raw bytes for the sensitive string
+      const bytes = await recorder.exportSession(sessionId);
+      const text = new TextDecoder().decode(bytes);
+
+      const eventCount = recorder.getStats().eventCountByType['network-request'] ?? 0;
+      const containsToken = text.includes('supersecret');
+      // The URL.toString() encodes special characters, so [REDACTED] becomes %5BREDACTED%5D
+      const containsRedacted = text.includes('[REDACTED]') || text.includes('%5BREDACTED%5D');
+
+      return {
+        eventCount,
+        containsToken,
+        containsRedacted,
+      };
     });
 
-    // With redactUrlParams set, network-request events must still be captured
-    expect(stats.eventCountByType['network-request']).toBeGreaterThanOrEqual(1);
+    // Network-request events must still fire
+    expect(result.eventCount).toBeGreaterThanOrEqual(1);
+    // Sensitive value must NOT appear in the exported bytes
+    expect(result.containsToken).toBe(false);
+    // The redacted placeholder must appear instead (either literal or URL-encoded)
+    expect(result.containsRedacted).toBe(true);
   });
 
   test('ignoreConsolePatterns suppresses matching console events', async ({ page }) => {
