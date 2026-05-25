@@ -193,6 +193,59 @@ test.describe('Recorder DX APIs — Tier 2', () => {
   });
 
   // -------------------------------------------------------------------------
+  // off()
+  // -------------------------------------------------------------------------
+
+  test("off() removes a stats handler — further stats ticks do not call it", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({ statsIntervalMs: 100 });
+      let callsBeforeOff = 0;
+      let callsAfterOff = 0;
+      const handler = () => { callsBeforeOff++; };
+      const handler2 = () => { callsAfterOff++; };
+      recorder.on('stats', handler);
+      recorder.on('stats', handler2);
+      await recorder.start();
+      // Let both handlers accumulate ticks
+      await new Promise((r) => setTimeout(r, 250));
+      // Remove handler — reset counter so we only count post-off ticks
+      recorder.off('stats', handler);
+      callsBeforeOff = 0;
+      // Let handler2 still receive ticks
+      await new Promise((r) => setTimeout(r, 250));
+      await recorder.stop();
+      return { callsBeforeOff, callsAfterOff };
+    });
+
+    // handler was removed — must not fire again after off()
+    expect(result.callsBeforeOff).toBe(0);
+    // handler2 was NOT removed — must still fire
+    expect(result.callsAfterOff).toBeGreaterThan(0);
+  });
+
+  test("off() with unknown handler is a no-op and returns the recorder (chainable)", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({ statsIntervalMs: 100 });
+      let fired = 0;
+      const keepHandler = () => { fired++; };
+      recorder.on('stats', keepHandler);
+      // off() with a handler that was never registered — should be no-op
+      const ret = recorder.off('stats', () => {});
+      await recorder.start();
+      await new Promise((r) => setTimeout(r, 250));
+      await recorder.stop();
+      // off() must return the recorder itself (chainable)
+      return { sameRef: ret === recorder, fired };
+    });
+
+    expect(result.sameRef).toBe(true);
+    // keepHandler was never removed — it should have fired at least once
+    expect(result.fired).toBeGreaterThan(0);
+  });
+
+  // -------------------------------------------------------------------------
   // addMetadata
   // -------------------------------------------------------------------------
 
