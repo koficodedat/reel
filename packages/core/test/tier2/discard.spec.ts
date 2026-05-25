@@ -86,9 +86,6 @@ test.describe('recorder.discard() — Tier 2', () => {
       await window.__testHooks.discard();
     });
 
-    // Give any in-flight IDB transactions time to settle
-    await page.waitForTimeout(500);
-
     const counts = await countIDB(page);
     expect(counts.sessions).toBe(0);
     expect(counts.chunks).toBe(0);
