@@ -51,6 +51,12 @@ test.describe('Crash detection and recovery', () => {
       { timeout: 2000 },
     );
 
+    // Wait for the worker-crash error event to be captured in the listener
+    await page.waitForFunction(
+      () => ((window as any).__crashErrors as string[]).length > 0,
+      { timeout: 1000 },
+    );
+
     const errorCodes = await page.evaluate(() => (window as any).__crashErrors as string[]);
     expect(errorCodes).toContain('worker-crash');
 
