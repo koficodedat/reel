@@ -89,4 +89,55 @@ test.describe('Crash detection and recovery', () => {
     await page.evaluate(() => window.__testHooks.stop());
     expect(await page.evaluate(() => window.__testHooks.getState())).toBe('stopped');
   });
+
+  test('crash produces recording-gap event in stats', async ({ page }) => {
+    await page.evaluate(async () => {
+      const src = `
+        postMessage({ type: 'ready' });
+        self.onmessage = function(e) {
+          if (!e.data || e.data.type !== 'init') return;
+          var header = new Int32Array(e.data.sab, 0, 16);
+          Atomics.store(header, 3, Math.floor(performance.now()));
+          setInterval(function() {
+            Atomics.store(header, 3, Math.floor(performance.now()));
+          }, 50);
+        };
+      `;
+      const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+      await window.__testHooks.createAndStart({
+        worker: {
+          strategy: 'provided',
+          factory: () => {
+            const w = new Worker(url);
+            window.__currentWorker = w;
+            return w;
+          },
+          heartbeatIntervalMs: 100,
+          heartbeatTimeoutMs: 300,
+          readyTimeoutMs: 3000,
+          stopTimeoutMs: 1000,
+        },
+      });
+    });
+
+    await page.evaluate(() => window.__testHooks.injectCrash());
+
+    await page.waitForFunction(
+      () => window.__testHooks.getState() === 'recording',
+      { timeout: 2000 },
+    );
+
+    // Wait until the recorder has emitted at least one recording-gap event before stopping
+    await page.waitForFunction(
+      () => (window.__testHooks.getStats().eventCountByType['recording-gap'] ?? 0) >= 1,
+      { timeout: 1000 },
+    );
+
+    await page.evaluate(() => window.__testHooks.stop());
+
+    const gapCount = await page.evaluate(
+      () => window.__testHooks.getStats().eventCountByType['recording-gap'] ?? 0,
+    );
+    expect(gapCount).toBeGreaterThanOrEqual(1);
+  });
 });
