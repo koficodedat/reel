@@ -258,8 +258,10 @@ test.describe('Storage — Tier 2', () => {
       // (storageQuotaUsed > quotaBefore covers both the case where quota was
       // zero before AND where it genuinely grew after the writes)
       const quotaAfter = await new Promise<number>((resolve) => {
+        let settled = false;
         const handler = (s: any) => {
           if ((s.storageQuotaUsed ?? 0) > quotaBefore) {
+            settled = true;
             recorder.off('stats', handler);
             resolve(s.storageQuotaUsed as number);
           }
@@ -268,6 +270,8 @@ test.describe('Storage — Tier 2', () => {
         // Fallback: stop() flushes everything; after it resolves we do one
         // direct navigator.storage.estimate() to get the post-write quota.
         recorder.stop().then(async () => {
+          if (settled) return;
+          recorder.off('stats', handler);
           const est = await navigator.storage.estimate();
           resolve(est.usage ?? 0);
         });
