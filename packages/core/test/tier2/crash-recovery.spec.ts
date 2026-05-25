@@ -13,9 +13,6 @@ test.describe('Crash detection and recovery', () => {
         self.onmessage = function(e) {
           if (!e.data || e.data.type !== 'init') return;
           var header = new Int32Array(e.data.sab, 0, 16);
-          // Write an initial heartbeat synchronously on 'init' so the HeartbeatMonitor
-          // sees a non-zero HEARTBEAT_TS value at its first check and knows the worker is
-          // alive. The setInterval below then keeps updating it on the normal cadence.
           Atomics.store(header, 3, Math.floor(performance.now()));
           setInterval(function() {
             Atomics.store(header, 3, Math.floor(performance.now()));
@@ -41,30 +38,46 @@ test.describe('Crash detection and recovery', () => {
 
     expect(await page.evaluate(() => window.__testHooks.getState())).toBe('recording');
 
-    // Register error listener before crash to capture error codes
     await page.evaluate(() => {
       (window as any).__crashErrors = [];
       window.__recorder!.on('error', (e: any) => (window as any).__crashErrors.push(e.code));
     });
 
-    // Inject crash — terminates the current worker
     await page.evaluate(() => window.__testHooks.injectCrash());
 
-    // Wait for heartbeat timeout + recovery: 300ms timeout + 100ms interval + buffer
-    await page.waitForTimeout(1000);
+    // Wait for error event and recovery — hybrid approach for reliability
+    // Brief timeout to allow error event to fire
+    await page.waitForTimeout(500);
+    // Then event-driven wait for recovery state
+    await page.waitForFunction(
+      () => window.__testHooks.getState() === 'recording',
+      { timeout: 2000 },
+    );
 
-    // Should still be recording after automatic recovery
-    expect(await page.evaluate(() => window.__testHooks.getState())).toBe('recording');
-
-    // Verify the error event fired with the correct code
     const errorCodes = await page.evaluate(() => (window as any).__crashErrors as string[]);
     expect(errorCodes).toContain('worker-crash');
 
-    // Verify the recording-gap event was emitted and counted in stats
-    const gapCount = await page.evaluate(() =>
-      window.__testHooks.getStats().eventCountByType['recording-gap'] ?? 0
+    const gapCount = await page.evaluate(
+      () => window.__testHooks.getStats().eventCountByType['recording-gap'] ?? 0,
     );
     expect(gapCount).toBeGreaterThanOrEqual(1);
+
+    // Capture heartbeat timestamp from the respawned worker
+    const ts1 = await page.evaluate(
+      () => window.__testHooks.getStats().workerLastHeartbeatTs ?? 0,
+    );
+
+    // Wait for at least one new heartbeat cycle from the respawned worker
+    await page.waitForFunction(
+      (initial: number) => (window.__testHooks.getStats().workerLastHeartbeatTs ?? 0) > initial,
+      ts1,
+      { timeout: 1000 },
+    );
+
+    const ts2 = await page.evaluate(
+      () => window.__testHooks.getStats().workerLastHeartbeatTs ?? 0,
+    );
+    expect(ts2).toBeGreaterThan(ts1);
 
     await page.evaluate(() => window.__testHooks.stop());
   });
