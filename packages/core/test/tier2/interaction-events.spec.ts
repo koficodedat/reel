@@ -11,10 +11,10 @@ test.describe('Interaction event capture — Tier 2', () => {
       const { createRecorder } = await import('/src/index.ts');
       const recorder = createRecorder({});
       await recorder.start();
-      // Dispatch a scroll event on the window
+      // Dispatch a scroll event on the window.
+      // The EventCapturer listener is synchronous, so the counter is incremented
+      // immediately — no async wait is needed before reading stats.
       window.dispatchEvent(new Event('scroll'));
-      // Small wait to let the event propagate through the synchronous listener
-      await new Promise(r => setTimeout(r, 50));
       const s = recorder.getStats();
       await recorder.stop();
       return s;
@@ -40,10 +40,10 @@ test.describe('Interaction event capture — Tier 2', () => {
 
       const target = document.getElementById('pointer-target')!;
       // Dispatch pointer events on the DOM element so composedPath()[0] is an Element
+      // Dispatch pointer events on the DOM element so composedPath()[0] is an Element.
+      // The EventCapturer listener is synchronous — no async wait before reading stats.
       target.dispatchEvent(new PointerEvent('pointerdown', { clientX: 100, clientY: 100, bubbles: true, composed: true }));
       target.dispatchEvent(new PointerEvent('pointerup',   { clientX: 100, clientY: 100, bubbles: true, composed: true }));
-
-      await new Promise(r => setTimeout(r, 50));
       const s = recorder.getStats();
       await recorder.stop();
       return s;
