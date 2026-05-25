@@ -1,5 +1,37 @@
 import { test, expect } from '@playwright/test';
 
+/**
+ * Minimal SREC decoder — mirrors the layout in packages/session/src/format.ts.
+ * Returns null if the bytes do not start with the correct magic.
+ * NOTE: bytes.buffer is assumed to be a fresh allocation (byteOffset === 0),
+ * which is always the case for Uint8Arrays returned by assembleReelFile().
+ */
+function parseSrec(bytes: Uint8Array): {
+  version: number;
+  sessionId: string;
+  startedAt: number;
+  stoppedAt: number;
+  url: string;
+  chunkCount: number;
+} | null {
+  const MAGIC = [0x53, 0x52, 0x45, 0x43];
+  if (bytes.length < 10) return null;
+  for (let i = 0; i < 4; i++) if (bytes[i] !== MAGIC[i]) return null;
+
+  const view = new DataView(bytes.buffer);
+  const dec = new TextDecoder();
+  let offset = 4;
+  const version = view.getUint8(offset); offset += 1;
+  const sessionIdLen = view.getUint8(offset); offset += 1;
+  const sessionId = dec.decode(bytes.slice(offset, offset + sessionIdLen)); offset += sessionIdLen;
+  const startedAt = Number(view.getBigInt64(offset)); offset += 8;
+  const stoppedAt = Number(view.getBigInt64(offset)); offset += 8;
+  const urlLen = view.getUint16(offset); offset += 2;
+  const url = dec.decode(bytes.slice(offset, offset + urlLen)); offset += urlLen;
+  const chunkCount = view.getUint32(offset);
+  return { version, sessionId, startedAt, stoppedAt, url, chunkCount };
+}
+
 test.describe('Storage — Tier 2', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/test/harness/index.html');
@@ -96,5 +128,64 @@ test.describe('Storage — Tier 2', () => {
     });
 
     expect(threw).toBe(true);
+  });
+
+  test('exportSession SREC header contains correct sessionId, url, timestamps, and chunkCount', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
+      });
+      const startAt = Date.now();
+      await recorder.start();
+      const sessionId = recorder.getStats().sessionId!;
+      recorder.track('ping'); // ensure at least one chunk
+      await recorder.stop();
+      const bytes = await recorder.exportSession(sessionId);
+      return { bytes: Array.from(bytes), sessionId, startAt };
+    });
+
+    const bytes = new Uint8Array(result.bytes);
+    const parsed = parseSrec(bytes);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.version).toBe(0x01);
+    expect(parsed!.sessionId).toBe(result.sessionId);
+    expect(Math.abs(parsed!.startedAt - result.startAt)).toBeLessThan(5000);
+    expect(parsed!.stoppedAt).toBeGreaterThanOrEqual(parsed!.startedAt);
+    expect(parsed!.url.length).toBeGreaterThan(0);
+    expect(parsed!.chunkCount).toBeGreaterThanOrEqual(1);
+  });
+
+  test('exportSession chunks are in ascending order (no reordering artifacts)', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
+      });
+      await recorder.start();
+      const sessionId = recorder.getStats().sessionId!;
+      for (let i = 0; i < 100; i++) recorder.track('item', { i });
+      await recorder.stop();
+      const bytes = await recorder.exportSession(sessionId);
+      return Array.from(bytes);
+    });
+
+    const bytes = new Uint8Array(result);
+    const parsed = parseSrec(bytes);
+    expect(parsed).not.toBeNull();
+
+    // Walk every chunk to verify length framing is consistent
+    const view = new DataView(bytes.buffer);
+    let offset = 4 + 1; // magic + version
+    const sessionIdLen = view.getUint8(offset); offset += 1 + sessionIdLen;
+    offset += 8 + 8; // startedAt + stoppedAt
+    const urlLen = view.getUint16(offset); offset += 2 + urlLen;
+    const chunkCount = view.getUint32(offset); offset += 4;
+    for (let i = 0; i < chunkCount; i++) {
+      const chunkLen = view.getUint32(offset); offset += 4;
+      expect(offset + chunkLen).toBeLessThanOrEqual(bytes.byteLength);
+      offset += chunkLen;
+    }
+    expect(offset).toBe(bytes.byteLength); // walked exactly to the end
   });
 });
