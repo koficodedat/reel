@@ -108,4 +108,53 @@ test.describe('Two recorders on the same page — Tier 2', () => {
     expect(sessions.byteLengthA).toBeGreaterThan(50);
     expect(sessions.byteLengthB).toBeGreaterThan(50);
   });
+
+  test('two recorders both capture the same DOM mutation in their own sessions', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+
+      // Use the real worker for both so mutations flow through to IDB
+      const rA = createRecorder({ worker: { strategy: 'external', url: '/src/worker/worker.ts' } });
+      const rB = createRecorder({ worker: { strategy: 'external', url: '/src/worker/worker.ts' } });
+
+      await rA.start();
+      const sessionIdA = rA.getStats().sessionId!;
+
+      await rB.start();
+      const sessionIdB = rB.getStats().sessionId!;
+
+      // Mutate the DOM while both recorders are active
+      const p = document.createElement('p');
+      p.id = 'mutation-probe';
+      p.textContent = 'reel-isolation-probe-xyz789';
+      document.body.appendChild(p);
+
+      // Give the MutationObserver a tick to fire
+      await new Promise(r => setTimeout(r, 50));
+
+      await rA.stop();
+      await rB.stop();
+
+      const bytesA = await rA.exportSession(sessionIdA);
+      const bytesB = await rB.exportSession(sessionIdB);
+
+      const textA = new TextDecoder().decode(bytesA);
+      const textB = new TextDecoder().decode(bytesB);
+
+      p.remove();
+
+      return {
+        sessionIdA,
+        sessionIdB,
+        aContainsProbe: textA.includes('reel-isolation-probe-xyz789'),
+        bContainsProbe: textB.includes('reel-isolation-probe-xyz789'),
+      };
+    });
+
+    // Session IDs must be distinct
+    expect(result.sessionIdA).not.toBe(result.sessionIdB);
+    // Both sessions must independently contain the mutation
+    expect(result.aContainsProbe).toBe(true);
+    expect(result.bContainsProbe).toBe(true);
+  });
 });
