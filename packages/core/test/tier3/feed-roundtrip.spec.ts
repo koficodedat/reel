@@ -40,7 +40,6 @@ test.describe('News feed SPA — navigation roundtrip', () => {
 
   test('initial feed view is replayed with all article cards', async ({ page }) => {
     await startRecorder(page);
-    await page.waitForTimeout(200);
 
     const iframe = await stopAndPlay(page);
 
@@ -55,7 +54,7 @@ test.describe('News feed SPA — navigation roundtrip', () => {
 
     // Click the second article card
     await page.locator('.article-card').nth(1).locator('.read-more').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#view-article');
 
     const iframe = await stopAndPlay(page);
 
@@ -71,9 +70,9 @@ test.describe('News feed SPA — navigation roundtrip', () => {
 
     // Navigate to article 3, then back
     await page.locator('.article-card').nth(2).locator('.read-more').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#view-article');
     await page.locator('.back-link').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('.article-card');
 
     const iframe = await stopAndPlay(page);
 

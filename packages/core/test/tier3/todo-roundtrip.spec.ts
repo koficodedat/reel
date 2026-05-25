@@ -53,7 +53,7 @@ test.describe('Todo SPA — recording roundtrip', () => {
 
     await page.locator('#new-todo').fill('Buy oat milk');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#todo-list .todo-item');
 
     const iframe = await stopAndPlay(page);
 
@@ -69,11 +69,11 @@ test.describe('Todo SPA — recording roundtrip', () => {
     // Add a todo
     await page.locator('#new-todo').fill('Write tests');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#todo-list .todo-item');
 
     // Complete it
     await page.locator('#todo-list .todo-item input[type=checkbox]').check();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#todo-list .todo-item.done');
 
     const iframe = await stopAndPlay(page);
 
@@ -86,19 +86,15 @@ test.describe('Todo SPA — recording roundtrip', () => {
 
     await page.locator('#new-todo').fill('Item Alpha');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
-
     await page.locator('#new-todo').fill('Item Beta');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
-
     await page.locator('#new-todo').fill('Item Gamma');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#todo-list .todo-item').length === 3);
 
     // Delete the second item (Beta)
     await page.locator('#todo-list .todo-item').nth(1).locator('.delete-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#todo-list .todo-item').length === 2);
 
     const iframe = await stopAndPlay(page);
 
@@ -113,19 +109,17 @@ test.describe('Todo SPA — recording roundtrip', () => {
 
     await page.locator('#new-todo').fill('Active task');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
-
     await page.locator('#new-todo').fill('Done task');
     await page.locator('#add-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#todo-list .todo-item').length === 2);
 
     // Complete the second task
     await page.locator('#todo-list .todo-item').nth(1).locator('input[type=checkbox]').check();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#todo-list .todo-item.done');
 
     // Navigate to Active filter
     await page.locator('#filter-active').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#todo-list .todo-item').length === 1);
 
     const iframe = await stopAndPlay(page);
 

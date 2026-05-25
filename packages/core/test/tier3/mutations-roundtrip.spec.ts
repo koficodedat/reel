@@ -44,7 +44,7 @@ test.describe('DOM mutations — recording roundtrip', () => {
     await page.locator('#btn-add').click();
     await page.locator('#btn-add').click();
     await page.locator('#btn-add').click();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 3);
 
     const iframe = await stopAndPlay(page);
 
@@ -60,7 +60,7 @@ test.describe('DOM mutations — recording roundtrip', () => {
     await startRecorder(page);
 
     await page.locator('#btn-add-10').click();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 10);
 
     const iframe = await stopAndPlay(page);
 
@@ -74,9 +74,9 @@ test.describe('DOM mutations — recording roundtrip', () => {
     await page.locator('#btn-add').click();
     await page.locator('#btn-add').click();
     await page.locator('#btn-add').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 3);
     await page.locator('#btn-remove').click();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 2);
 
     const iframe = await stopAndPlay(page);
 
@@ -92,9 +92,9 @@ test.describe('DOM mutations — recording roundtrip', () => {
     await startRecorder(page);
 
     await page.locator('#btn-add-10').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 10);
     await page.locator('#btn-clear').click();
-    await page.waitForTimeout(300);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 0);
 
     const iframe = await stopAndPlay(page);
 
@@ -107,9 +107,8 @@ test.describe('DOM mutations — recording roundtrip', () => {
 
     // Add 5 items, then shuffle — the LCG in the fixture is deterministic
     for (let i = 0; i < 5; i++) await page.locator('#btn-add').click();
-    await page.waitForTimeout(200);
+    await page.waitForFunction(() => document.querySelectorAll('#item-list .list-item').length === 5);
     await page.locator('#btn-shuffle').click();
-    await page.waitForTimeout(300);
 
     // Capture the live page order (ground truth for what the player must show)
     const liveOrder = await page.locator('#item-list .list-item .item-text').allTextContents();

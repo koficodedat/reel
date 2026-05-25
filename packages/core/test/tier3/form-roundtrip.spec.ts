@@ -43,7 +43,6 @@ test.describe('Form — recording roundtrip', () => {
 
     await page.locator('#fullname').fill('Jane Smith');
     await page.locator('#email').fill('jane@example.com');
-    await page.waitForTimeout(200);
 
     const iframe = await stopAndPlay(page);
 
@@ -56,7 +55,6 @@ test.describe('Form — recording roundtrip', () => {
 
     await page.locator('#country').selectOption('ca');
     await page.locator('#plan-pro').check();
-    await page.waitForTimeout(200);
 
     const iframe = await stopAndPlay(page);
 
@@ -71,7 +69,6 @@ test.describe('Form — recording roundtrip', () => {
 
     await page.locator('#newsletter').check();
     await page.locator('#bio').fill('Building something great.');
-    await page.waitForTimeout(200);
 
     const iframe = await stopAndPlay(page);
 
@@ -84,7 +81,7 @@ test.describe('Form — recording roundtrip', () => {
 
     // Submit with empty name to trigger validation error
     await page.locator('.submit-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#fullname-err');
 
     const iframe = await stopAndPlay(page);
 
@@ -99,7 +96,7 @@ test.describe('Form — recording roundtrip', () => {
     await page.locator('#fullname').fill('Alice Chen');
     await page.locator('#email').fill('alice@example.com');
     await page.locator('.submit-btn').click();
-    await page.waitForTimeout(200);
+    await page.waitForSelector('#success-banner');
 
     const iframe = await stopAndPlay(page);
 
