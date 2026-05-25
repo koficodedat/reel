@@ -6,6 +6,13 @@ test.describe('Worker ready timeout — Tier 2', () => {
     await page.waitForSelector('#status:has-text("ready")');
   });
 
+  test.afterEach(async ({ page }) => {
+    // Fire-and-forget: drop any partial IDB state from the failed start.
+    // We do not await — deleteDatabase may be blocked by the still-open worker
+    // connection until the page navigates away (beforeEach does that for us).
+    await page.evaluate(() => { indexedDB.deleteDatabase('reel'); });
+  });
+
   test('silent worker causes start() to reject with worker-init-timeout within readyTimeoutMs', async ({ page }) => {
     const result = await page.evaluate(async () => {
       // A worker that never posts 'ready'

@@ -13,6 +13,10 @@ test.describe('stop() timeout — Tier 2', () => {
       await page.evaluate((url) => URL.revokeObjectURL(url), blobUrl);
       blobUrl = null;
     }
+    // Fire-and-forget: drop IDB state left by the timed-out stop.
+    // We do not await — the worker's open connection blocks deleteDatabase
+    // until the page navigates away (beforeEach does that on the next run).
+    await page.evaluate(() => { indexedDB.deleteDatabase('reel'); });
   });
 
   test('stop() timeout emits worker-stop-timeout error and reaches stopped state', async ({ page }) => {

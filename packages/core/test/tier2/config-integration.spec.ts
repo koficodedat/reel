@@ -16,18 +16,19 @@ test.describe('Config integration — Tier 2', () => {
   });
 
   test('invalid config throws synchronously before Worker spawns', async ({ page }) => {
-    const threw = await page.evaluate(async () => {
+    const result = await page.evaluate(async () => {
       try {
         // heartbeatTimeoutMs=1 < heartbeatIntervalMs=1000 * 2 = 2000 → invalid
         await window.__testHooks.createAndStart({
           worker: { heartbeatIntervalMs: 1000, heartbeatTimeoutMs: 1 },
         });
-        return false;
-      } catch {
-        return true;
+        return { threw: false, code: null as string | null };
+      } catch (e: any) {
+        return { threw: true, code: (e?.code ?? null) as string | null };
       }
     });
-    expect(threw).toBe(true);
+    expect(result.threw).toBe(true);
+    expect(result.code).toBe('invalid-config');
   });
 
   test('getStats() returns custom eventCount and alive workerStatus after track() calls', async ({ page }) => {
