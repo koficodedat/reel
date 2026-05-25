@@ -111,7 +111,7 @@ test.describe('Recorder DX APIs — Tier 2', () => {
     expect(nonError).toHaveLength(0);
   });
 
-  test("setLogLevel('warn') suppresses debug entries that fire at setLogLevel('debug')", async ({ page }) => {
+  test("setLogLevel('error') suppresses warn entries that fire at setLogLevel('debug')", async ({ page }) => {
     // Run two sessions: one at 'debug' level and one at 'error' level.
     // Both trigger a stop-timeout to produce a 'warn' log. The debug run should
     // capture the warn log, while the error run should suppress it,
