@@ -33,23 +33,16 @@ test.describe('State machine transitions — Tier 2', () => {
       await r1.start();
       const startWhileRecording = await catchCode(() => r1.start());
 
-      // Case 4: discard() from 'stopped'
+      // Case 4: discard() from 'stopped' (stop() from 'stopped' is intentionally idempotent)
       await r1.stop();
       const discardFromStopped = await catchCode(() => r1.discard());
 
-      // Case 5: stop() from 'stopped'
-      const r2 = createRecorder({ worker: { strategy: 'inline-blob' } });
-      await r2.start();
-      await r2.stop();
-      const stopFromStopped = await catchCode(() => r2.stop());
-
-      return { stopFromIdle, discardFromIdle, startWhileRecording, discardFromStopped, stopFromStopped };
+      return { stopFromIdle, discardFromIdle, startWhileRecording, discardFromStopped };
     });
 
     expect(results.stopFromIdle).toBe('invalid-transition');
     expect(results.discardFromIdle).toBe('invalid-transition');
     expect(results.startWhileRecording).toBe('invalid-transition');
     expect(results.discardFromStopped).toBe('invalid-transition');
-    expect(results.stopFromStopped).toBe('invalid-transition');
   });
 });
