@@ -188,4 +188,73 @@ test.describe('Storage — Tier 2', () => {
     }
     expect(offset).toBe(bytes.byteLength); // walked exactly to the end
   });
+
+  test('track(name, data) payload survives recorder → worker → IDB → exportSession round-trip', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
+      });
+      await recorder.start();
+      const sessionId = recorder.getStats().sessionId!;
+      recorder.track('checkout', { items: 3, total: 42.99 });
+      await recorder.stop();
+      const bytes = await recorder.exportSession(sessionId);
+      const text = new TextDecoder().decode(bytes);
+      return {
+        containsName: text.includes('checkout'),
+        containsItems: text.includes('items'),
+        containsTotal: text.includes('42.99'),
+        customCount: recorder.getStats().eventCountByType['custom'] ?? 0,
+      };
+    });
+
+    expect(result.customCount).toBeGreaterThanOrEqual(1);
+    expect(result.containsName).toBe(true);
+    expect(result.containsItems).toBe(true);
+    expect(result.containsTotal).toBe(true);
+  });
+
+  test('addMetadata does not corrupt exportSession output', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
+      });
+      recorder.addMetadata('env', 'test');
+      recorder.addMetadata('build', '99');
+      await recorder.start();
+      const sessionId = recorder.getStats().sessionId!;
+      await recorder.stop();
+      const bytes = await recorder.exportSession(sessionId);
+      return {
+        magic: Array.from(bytes.slice(0, 4)),
+        byteLength: bytes.byteLength,
+      };
+    });
+
+    expect(result.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
+    expect(result.byteLength).toBeGreaterThan(50);
+  });
+
+  test('storageQuota.usedBytes increases after recording writes chunks', async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({
+        worker: { strategy: 'external', url: '/src/worker/worker.ts' },
+        statsIntervalMs: 100,
+      });
+
+      await recorder.start();
+      // Write events and wait for at least one IDB flush cycle
+      for (let i = 0; i < 50; i++) recorder.track('filler', { i });
+      await new Promise((r) => setTimeout(r, 500));
+      const quotaDuring = recorder.getStats().storageQuotaUsed ?? null;
+      await recorder.stop();
+      return { quotaDuring };
+    });
+
+    expect(result.quotaDuring).not.toBeNull();
+    expect(result.quotaDuring!).toBeGreaterThan(0);
+  });
 });
