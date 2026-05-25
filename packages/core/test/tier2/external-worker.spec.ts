@@ -22,13 +22,14 @@ test.describe('External worker strategy — Tier 2', () => {
       return {
         stateAfterStart,
         stateFinal: recorder.getState(),
-        eventCount: recorder.getStats().eventCount,
+        customEventCount: recorder.getStats().eventCountByType['custom'] ?? 0,
       };
     });
 
     expect(result.stateAfterStart).toBe('recording');
     expect(result.stateFinal).toBe('stopped');
-    expect(result.eventCount).toBeGreaterThanOrEqual(1);
+    // Exactly one custom event: the recorder.track() call above
+    expect(result.customEventCount).toBe(1);
   });
 
   test('external strategy worker reports alive status during recording', async ({ page }) => {
