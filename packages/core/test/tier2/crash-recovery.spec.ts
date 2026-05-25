@@ -45,10 +45,7 @@ test.describe('Crash detection and recovery', () => {
 
     await page.evaluate(() => window.__testHooks.injectCrash());
 
-    // Wait for error event and recovery — hybrid approach for reliability
-    // Brief timeout to allow error event to fire
-    await page.waitForTimeout(500);
-    // Then event-driven wait for recovery state
+    // Wait for recovery — event-driven (error fires before state returns to 'recording')
     await page.waitForFunction(
       () => window.__testHooks.getState() === 'recording',
       { timeout: 2000 },
