@@ -330,4 +330,291 @@ test.describe('Recording roundtrip — Tier 2', () => {
     expect(nameValue).toBe('Alice');
     expect(agreeChecked).toBe(true);
   });
+
+  test('seek(0) rewinds player to initial snapshot state', async ({ page }) => {
+    const result = await page.evaluate(async ({ playerUrl, headerBytes }) => {
+      const { openDB, upsertSession, writeChunk, encode } = await import('/src/index.ts');
+      const { takeSnapshot } = await import('/src/recording/snapshot.ts');
+      const { createPlayer } = await import(/* @vite-ignore */ playerUrl);
+
+      // 1. Add form inputs to the DOM
+      const nameInput = document.createElement('input');
+      nameInput.id = 'name-input';
+      nameInput.type = 'text';
+      document.body.appendChild(nameInput);
+
+      const checkbox = document.createElement('input');
+      checkbox.id = 'agree';
+      checkbox.type = 'checkbox';
+      document.body.appendChild(checkbox);
+
+      // 2. Take a full snapshot to get nodeIds
+      const snapshot = takeSnapshot(document.documentElement, [], false, []);
+
+      // 3. Find nodeIds from the snapshot
+      function findNodeId(
+        node: { nodeId: number; attributes?: Record<string, string>; childNodes?: unknown[] },
+        targetId: string,
+      ): number | null {
+        if (node.attributes?.['id'] === targetId) return node.nodeId;
+        for (const child of node.childNodes ?? []) {
+          const r = findNodeId(child as typeof node, targetId);
+          if (r !== null) return r;
+        }
+        return null;
+      }
+
+      type SnapshotNode = { nodeId: number; attributes?: Record<string, string>; childNodes?: unknown[] };
+
+      const nameInputNodeId = findNodeId(snapshot.node as SnapshotNode, 'name-input');
+      const agreeNodeId = findNodeId(snapshot.node as SnapshotNode, 'agree');
+
+      if (nameInputNodeId === null || agreeNodeId === null) {
+        nameInput.remove();
+        checkbox.remove();
+        return { error: `nodeId not found: nameInput=${nameInputNodeId}, agree=${agreeNodeId}` };
+      }
+
+      // 4. Create input events with ts values
+      const textInputEvent = {
+        type: 'input' as const,
+        targetNodeId: nameInputNodeId,
+        value: 'Alice',
+        ts: 50,
+      };
+
+      const checkboxEvent = {
+        type: 'input' as const,
+        targetNodeId: agreeNodeId,
+        value: 'true',
+        ts: 100,
+      };
+
+      // 5. Encode all events and strip SAB frame headers
+      const snapshotPayload = encode(snapshot).subarray(headerBytes);
+      const inputPayload = encode(textInputEvent).subarray(headerBytes);
+      const checkboxPayload = encode(checkboxEvent).subarray(headerBytes);
+
+      const chunk = new Uint8Array(
+        snapshotPayload.byteLength + inputPayload.byteLength + checkboxPayload.byteLength,
+      );
+      chunk.set(snapshotPayload, 0);
+      chunk.set(inputPayload, snapshotPayload.byteLength);
+      chunk.set(checkboxPayload, snapshotPayload.byteLength + inputPayload.byteLength);
+
+      // 6. Seed IDB
+      const sessionId = crypto.randomUUID();
+      const now = Date.now();
+      const db = await openDB();
+      await upsertSession(db, {
+        sessionId,
+        startedAt: now - 5000,
+        url: location.href,
+        stoppedAt: now,
+      });
+      await writeChunk(db, sessionId, 0, chunk);
+      db.close();
+
+      // 7. Create player and wait for ready
+      const container = document.getElementById('player-container')!;
+      container.innerHTML = '';
+      const player = createPlayer(container, {
+        session: { sessionId },
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('player ready timeout')), 10000);
+        player.on('ready', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        player.on('error', (err: Error) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+
+      // 8. Wait for event loop to flush pending worker messages
+      await new Promise<void>(r => setTimeout(r, 200));
+
+      // Seek to 150ms — both input events applied (ts=50 → sessionTime=0, ts=100 → sessionTime=50)
+      await player.seek(150);
+
+      // Wait before rewinding
+      await new Promise<void>(r => setTimeout(r, 200));
+
+      // Seek back to 0ms — only events with sessionTime ≤ 0 are replayed.
+      // t0 is the first timed event's ts (50), so textInput has sessionTime=0 (included)
+      // but the checkbox has sessionTime=50 (excluded).
+      await player.seek(0);
+
+      // 9. Re-query from the iframe after seek resets the document
+      const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+      if (!iframe) return { error: 'no iframe found' };
+
+      const iframeDoc = iframe.contentDocument;
+      if (!iframeDoc) return { error: 'no iframe contentDocument' };
+
+      const nameInputEl = iframeDoc.getElementById('name-input') as HTMLInputElement | null;
+      const agreeEl = iframeDoc.getElementById('agree') as HTMLInputElement | null;
+
+      const nameValue = nameInputEl?.value ?? null;
+      const agreeChecked = agreeEl?.checked ?? null;
+
+      player.destroy();
+
+      // Clean up DOM elements
+      nameInput.remove();
+      checkbox.remove();
+
+      return { nameValue, agreeChecked };
+    }, { playerUrl: PLAYER_URL, headerBytes: FRAME_HEADER_BYTES });
+
+    expect(result).not.toHaveProperty('error');
+    const { nameValue, agreeChecked } = result as {
+      nameValue: string | null;
+      agreeChecked: boolean | null;
+    };
+    // After seek(0): t0 equals the first timed ts (50), so the textInput event
+    // lands at sessionTime=0 and is replayed; the checkbox at sessionTime=50 is not.
+    expect(nameValue).toBe('Alice');
+    expect(agreeChecked).toBe(false);
+  });
+
+  test('sequential seeks apply events up to each target time', async ({ page }) => {
+    const result = await page.evaluate(async ({ playerUrl, headerBytes }) => {
+      const { openDB, upsertSession, writeChunk, encode } = await import('/src/index.ts');
+      const { takeSnapshot } = await import('/src/recording/snapshot.ts');
+      const { createPlayer } = await import(/* @vite-ignore */ playerUrl);
+
+      // 1. Add a text input to the DOM
+      const nameInput = document.createElement('input');
+      nameInput.id = 'name-input';
+      nameInput.type = 'text';
+      document.body.appendChild(nameInput);
+
+      // 2. Take a full snapshot to get nodeIds
+      const snapshot = takeSnapshot(document.documentElement, [], false, []);
+
+      // 3. Find nodeId from the snapshot
+      function findNodeId(
+        node: { nodeId: number; attributes?: Record<string, string>; childNodes?: unknown[] },
+        targetId: string,
+      ): number | null {
+        if (node.attributes?.['id'] === targetId) return node.nodeId;
+        for (const child of node.childNodes ?? []) {
+          const r = findNodeId(child as typeof node, targetId);
+          if (r !== null) return r;
+        }
+        return null;
+      }
+
+      type SnapshotNode = { nodeId: number; attributes?: Record<string, string>; childNodes?: unknown[] };
+
+      const nameInputNodeId = findNodeId(snapshot.node as SnapshotNode, 'name-input');
+
+      if (nameInputNodeId === null) {
+        nameInput.remove();
+        return { error: `nodeId not found: nameInput=${nameInputNodeId}` };
+      }
+
+      // 4. Create two input events at different timestamps
+      const firstInputEvent = {
+        type: 'input' as const,
+        targetNodeId: nameInputNodeId,
+        value: 'Alice',
+        ts: 100,
+      };
+
+      const secondInputEvent = {
+        type: 'input' as const,
+        targetNodeId: nameInputNodeId,
+        value: 'Bob',
+        ts: 300,
+      };
+
+      // 5. Encode all events and strip SAB frame headers
+      const snapshotPayload = encode(snapshot).subarray(headerBytes);
+      const firstInputPayload = encode(firstInputEvent).subarray(headerBytes);
+      const secondInputPayload = encode(secondInputEvent).subarray(headerBytes);
+
+      const chunk = new Uint8Array(
+        snapshotPayload.byteLength + firstInputPayload.byteLength + secondInputPayload.byteLength,
+      );
+      chunk.set(snapshotPayload, 0);
+      chunk.set(firstInputPayload, snapshotPayload.byteLength);
+      chunk.set(secondInputPayload, snapshotPayload.byteLength + firstInputPayload.byteLength);
+
+      // 6. Seed IDB
+      const sessionId = crypto.randomUUID();
+      const now = Date.now();
+      const db = await openDB();
+      await upsertSession(db, {
+        sessionId,
+        startedAt: now - 5000,
+        url: location.href,
+        stoppedAt: now,
+      });
+      await writeChunk(db, sessionId, 0, chunk);
+      db.close();
+
+      // 7. Create player and wait for ready
+      const container = document.getElementById('player-container')!;
+      container.innerHTML = '';
+      const player = createPlayer(container, {
+        session: { sessionId },
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('player ready timeout')), 10000);
+        player.on('ready', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        player.on('error', (err: Error) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+
+      // 8. Wait for event loop to flush pending worker messages
+      await new Promise<void>(r => setTimeout(r, 200));
+
+      // First seek to 150ms — only first event (ts=100, sessionTime=0) applied, value='Alice'
+      await player.seek(150);
+
+      // Check intermediate state — query after seek resets the document
+      const iframe = container.querySelector('iframe') as HTMLIFrameElement | null;
+      if (!iframe) return { error: 'no iframe found' };
+
+      const iframeDoc = iframe.contentDocument;
+      if (!iframeDoc) return { error: 'no iframe contentDocument' };
+
+      const afterFirstSeek = (iframeDoc.getElementById('name-input') as HTMLInputElement | null)?.value ?? null;
+
+      // Wait before second seek
+      await new Promise<void>(r => setTimeout(r, 200));
+
+      // Second seek to 350ms — both events applied, coalesce keeps last value ('Bob')
+      await player.seek(350);
+
+      // Re-query after seek resets the document again
+      const afterSecondSeek = (iframeDoc.getElementById('name-input') as HTMLInputElement | null)?.value ?? null;
+
+      player.destroy();
+
+      // Clean up DOM elements
+      nameInput.remove();
+
+      return { afterFirstSeek, afterSecondSeek };
+    }, { playerUrl: PLAYER_URL, headerBytes: FRAME_HEADER_BYTES });
+
+    expect(result).not.toHaveProperty('error');
+    const { afterFirstSeek, afterSecondSeek } = result as {
+      afterFirstSeek: string | null;
+      afterSecondSeek: string | null;
+    };
+    expect(afterFirstSeek).toBe('Alice');
+    expect(afterSecondSeek).toBe('Bob');
+  });
 });
