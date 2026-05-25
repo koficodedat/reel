@@ -64,8 +64,6 @@ test.describe('Observability capture — Tier 2', () => {
       const sessionId = recorder.getStats().sessionId!;
       // Fire a fetch with a sensitive token in the URL
       await fetch('/test/harness/index.html?token=supersecret&page=1').catch(() => {});
-      // Add a small delay to ensure the worker has time to process
-      await new Promise((r) => setTimeout(r, 100));
       await recorder.stop();
 
       // Export SREC and scan raw bytes for the sensitive string
