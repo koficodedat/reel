@@ -525,7 +525,6 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     if (state === 'starting') {
       throw new RecorderError('invalid-transition', { from: 'starting', to: 'stopping' });
     }
-    if (state === 'stopped') return Promise.resolve();
     if (state === 'stopping') return stopPromise!;
     assertTransition(state, 'stopping');
 
