@@ -237,7 +237,7 @@ test.describe('Storage — Tier 2', () => {
     expect(result.byteLength).toBeGreaterThan(50);
   });
 
-  test('storageQuota.usedBytes increases after recording writes chunks', async ({ page }) => {
+  test('storageQuotaUsed increases after recording writes chunks', async ({ page }) => {
     const result = await page.evaluate(async () => {
       const { createRecorder } = await import('/src/index.ts');
       const recorder = createRecorder({
