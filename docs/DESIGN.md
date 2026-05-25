@@ -1999,7 +1999,7 @@ Additions:
 - [x] `recorder.stop()` drains within budget; `worker.terminate()` called on timeout — stop-timeout.spec.ts
 - [x] `recorder.discard()` removes local data — discard.spec.ts
 - [x] SSR import doesn't crash; `NoOpRecorder` methods all resolve correctly — existing unit tests (ssr.test.ts)
-- [ ] CSP-strict integration works with `external` Worker strategy — external strategy is tested (external-worker.spec.ts) but CSP enforcement in a strict CSP environment is not yet automated
+- [x] CSP-strict integration works with `external` Worker strategy — csp-external-worker.spec.ts (positive: starts/records/stops under `worker-src 'self'`; negative: blob: worker blocked via securitypolicyviolation)
 - [x] State machine transitions: invalid state transitions throw with clear errors — state-transitions.spec.ts
 
 ---
