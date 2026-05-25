@@ -67,4 +67,30 @@ test.describe('recorder.discard() — Tier 2', () => {
     expect(counts.sessions).toBe(0);
     expect(counts.chunks).toBe(0);
   });
+
+  test('discard() during in-flight flush leaves IDB empty', async ({ page }) => {
+    await page.evaluate(() => window.__testHooks.createAndStart());
+
+    // Write several events to bulk up the shadow buffer
+    await page.evaluate(() => {
+      for (let i = 0; i < 20; i++) window.__testHooks.writeTestEvent(i);
+    });
+
+    // Trigger flush and discard() concurrently — discard must win
+    await page.evaluate(async () => {
+      // visibilitychange triggers flush inside the worker
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true, writable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true, writable: true });
+      // Call discard immediately — before flush has a chance to complete
+      await window.__testHooks.discard();
+    });
+
+    // Give any in-flight IDB transactions time to settle
+    await page.waitForTimeout(500);
+
+    const counts = await countIDB(page);
+    expect(counts.sessions).toBe(0);
+    expect(counts.chunks).toBe(0);
+  });
 });
