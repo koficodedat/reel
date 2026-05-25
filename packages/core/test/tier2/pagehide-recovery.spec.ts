@@ -96,5 +96,27 @@ test.describe('pagehide recovery — Tier 2', () => {
     expect(exportResult.magic).toEqual([0x53, 0x52, 0x45, 0x43]);
     // Must be non-trivially sized (header + at least one event chunk)
     expect(exportResult.byteLength).toBeGreaterThan(50);
+
+    // Verify at least one chunk survived into the recovered IDB session
+    const chunkCount = await page.evaluate(async (sid) => {
+      const { createRecorder } = await import('/src/index.ts');
+      const recorder = createRecorder({});
+      const bytes = await recorder.exportSession(sid);
+      const view = new DataView(bytes.buffer);
+
+      // Walk the SREC header to find chunkCount
+      // Layout: 4(magic) + 1(version) + 1(sessionIdLen) + N(sessionId)
+      //       + 8(startedAt) + 8(stoppedAt) + 2(urlLen) + M(url) + 4(chunkCount)
+      let offset = 4 + 1; // skip magic + version
+      const sessionIdLen = view.getUint8(offset); offset += 1;
+      offset += sessionIdLen;    // skip sessionId bytes
+      offset += 8 + 8;           // skip startedAt + stoppedAt
+      const urlLen = view.getUint16(offset); offset += 2;
+      offset += urlLen;          // skip url bytes
+      const count = view.getUint32(offset);
+      return count;
+    }, result.recoveredSessionId);
+
+    expect(chunkCount).toBeGreaterThanOrEqual(1);
   });
 });
