@@ -12,18 +12,44 @@ function makeConfig(): SessionRecorderConfig {
   } as unknown as SessionRecorderConfig;
 }
 
-function makeBlobWorker() {
-  return { postMessage: vi.fn(), onmessage: null, terminate: vi.fn() } as unknown as Worker;
+function makeBlobWorker(): Worker {
+  const worker = { onmessage: null as any, terminate: vi.fn() } as unknown as Worker;
+  (worker as any).postMessage = vi.fn().mockImplementation((msg: unknown) => {
+    if ((msg as any)?.type === 'canvas-flush' && worker.onmessage) {
+      Promise.resolve().then(() => {
+        worker.onmessage(new MessageEvent('message', { data: { type: 'canvas-flush-ack' } }));
+      });
+    }
+  });
+  return worker;
 }
+
+function makeCtxStub(canvas: HTMLCanvasElement) {
+  return {
+    fillRect: vi.fn(), getImageData: vi.fn().mockReturnValue({ data: new Uint8ClampedArray(4) }),
+    canvas,
+  } as unknown as CanvasRenderingContext2D;
+}
+
+// jsdom doesn't implement getContext — save the original so afterEach can restore it.
+const jsdomGetContext = HTMLCanvasElement.prototype.getContext;
 
 afterEach(async () => {
   await uninstallCanvas2D();
+  HTMLCanvasElement.prototype.getContext = jsdomGetContext;
   resetInterceptorState();
   resetMaskCache();
 });
 
 describe('installCanvas2D wiring', () => {
   it('emits canvas-2d-init when canvas.getContext("2d") is called', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const stub = makeCtxStub(canvas);
+
+    // Stub getContext BEFORE installCanvas2D so it is captured as origProto.
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(stub) as any;
+
     const events: RecordingEvent[] = [];
     const dispatcher = { active: true, record: (e: RecordingEvent) => events.push(e) };
     const getNodeId = vi.fn().mockReturnValue(99);
@@ -31,12 +57,9 @@ describe('installCanvas2D wiring', () => {
 
     installCanvas2D(makeConfig(), dispatcher, getNodeId, blobWorker);
 
-    const canvas = document.createElement('canvas');
-    canvas.width = 64; canvas.height = 64;
-
-    // First call installs the per-canvas interceptor
+    // First call: prototype override installs per-canvas interceptor, returns stub ctx.
     canvas.getContext('2d');
-    // Second call goes through the interceptor and emits canvas-2d-init
+    // Second call: instance interceptor runs, emits canvas-2d-init, returns proxy.
     canvas.getContext('2d');
 
     const init = events.find(e => e.type === 'canvas-2d-init');
@@ -47,6 +70,10 @@ describe('installCanvas2D wiring', () => {
   });
 
   it('does not emit canvas-2d-init when dispatcher is inactive', async () => {
+    const canvas = document.createElement('canvas');
+    const stub = makeCtxStub(canvas);
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue(stub) as any;
+
     const events: RecordingEvent[] = [];
     const dispatcher = { active: false, record: (e: RecordingEvent) => events.push(e) };
     const getNodeId = vi.fn().mockReturnValue(1);
@@ -54,7 +81,6 @@ describe('installCanvas2D wiring', () => {
 
     installCanvas2D(makeConfig(), dispatcher, getNodeId, blobWorker);
 
-    const canvas = document.createElement('canvas');
     canvas.getContext('2d');
     canvas.getContext('2d');
 
