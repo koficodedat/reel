@@ -53,27 +53,25 @@ describe('createCanvasFlushHandler', () => {
 });
 
 describe('flushPendingEvents ordering', () => {
-  it('dispatches events in insertion order after blob arrives', async () => {
-    const dispatchedEvents: RecordingEvent[] = [];
+  it('invokes flushPending with updated hash set after write', async () => {
+    const writeCanvasBlob = vi.fn().mockResolvedValue(undefined);
+    const pendingBlobHashes = new Set<string>(['1:2', '3:4']);
+    const pendingEvents: RecordingEvent[] = [];
+    let capturedHashes: Set<string> | null = null;
+    const flushPendingFn = vi.fn().mockImplementation((hs: Set<string>) => {
+      capturedHashes = new Set(hs);
+    });
 
-    const pendingEvents: RecordingEvent[] = [
-      { type: 'canvas-2d-call', canvasId: 1, epoch: 0, method: 'fillRect', args: [], ts: 1 },
-      { type: 'canvas-2d-call', canvasId: 1, epoch: 0, method: 'stroke',   args: [], ts: 2 },
-    ];
+    const handler = createCanvasBlobHandler(
+      'sess-1', writeCanvasBlob, pendingBlobHashes, pendingEvents, flushPendingFn,
+    );
 
-    function flushPending(availableHashes: Set<string>): void {
-      let i = 0;
-      while (i < pendingEvents.length) {
-        const ev = pendingEvents[i]!;
-        dispatchedEvents.push(ev);
-        pendingEvents.splice(i, 1);
-      }
-    }
+    await handler({ type: 'canvas-blob', hashHi: 1, hashLo: 2, width: 10, height: 10, data: new ArrayBuffer(400) });
 
-    flushPending(new Set(['1:2']));
-
-    expect(dispatchedEvents[0]!.type).toBe('canvas-2d-call');
-    expect((dispatchedEvents[0] as any).method).toBe('fillRect');
-    expect((dispatchedEvents[1] as any).method).toBe('stroke');
+    expect(flushPendingFn).toHaveBeenCalled();
+    // hash 1:2 must be removed before flushPending is called
+    expect(capturedHashes!.has('1:2')).toBe(false);
+    // hash 3:4 must still be present (not yet delivered)
+    expect(capturedHashes!.has('3:4')).toBe(true);
   });
 });
