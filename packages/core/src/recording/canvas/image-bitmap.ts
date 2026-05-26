@@ -47,6 +47,7 @@ export function installImageBitmapInterception(
   transferBlob: TransferBlobFn,
   serializer: ArgSerializer,
 ): void {
+  if (typeof globalThis.createImageBitmap !== 'function') return;
   _transfer = transferBlob;
   _serializer = serializer;
   originalCreateImageBitmap = globalThis.createImageBitmap;
