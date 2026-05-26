@@ -142,7 +142,34 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         store,
         (msg, transfer) => postMessage(msg, { transfer: transfer ?? [] }),
       );
-      self.onmessage = mcHandler;
+
+      const mcPendingBlobWrites: Promise<void>[] = [];
+
+      self.onmessage = async (msg: MessageEvent) => {
+        const type = (msg.data as { type?: string })?.type;
+
+        if (type === 'canvas-blob') {
+          const m = msg.data as CanvasBlobMessage;
+          const p = openDB()
+            .then(db => writeCanvasBlob(db, sessionId, {
+              hashHi: m.hashHi, hashLo: m.hashLo,
+              width: m.width, height: m.height,
+              data: new Uint8Array(m.data),
+            }))
+            .catch(() => {});
+          mcPendingBlobWrites.push(p);
+          return;
+        }
+
+        if (type === 'canvas-flush') {
+          await Promise.all(mcPendingBlobWrites.splice(0));
+          postMessage({ type: 'canvas-flush-ack' });
+          return;
+        }
+
+        await mcHandler(msg);
+      };
+
       await mcHandler(event);
       return;
     }
