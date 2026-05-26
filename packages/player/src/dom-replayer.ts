@@ -13,6 +13,7 @@ export interface DomReplayerOptions {
   onCustom?: (event: CustomEvent_) => void;
   onInteraction?: (type: 'click' | 'scroll' | 'input', target: string, ts: number) => void;
   ResizeObserverCtor?: typeof ResizeObserver;
+  blobFetcher?: BlobFetcher;
 }
 
 export class DomReplayer {
@@ -43,6 +44,7 @@ export class DomReplayer {
     this.#ResizeObserver = opts.ResizeObserverCtor ?? window.ResizeObserver;
     this.#canvasReplayer = new CanvasReplayer(
       (nodeId) => this.#nodeMap.get(nodeId),
+      opts.blobFetcher,
     );
   }
 

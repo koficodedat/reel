@@ -494,3 +494,51 @@ describe('DomReplayer — onInteraction + onNavigation ts', () => {
     expect(onInteraction).toHaveBeenCalledWith('input', expect.any(String), 300);
   });
 });
+
+describe('DomReplayer — canvas event routing', () => {
+  let replayer: DomReplayer;
+  let iframe: HTMLIFrameElement;
+
+  beforeEach(() => {
+    const container = makeContainer();
+    iframe = makeIframe(container);
+    replayer = makeReplayer(iframe, container);
+  });
+
+  it('routes canvas-2d-init, canvas-2d-prop, and canvas-2d-call through apply() without throwing', () => {
+    // Apply a full-snapshot that includes a canvas element (nodeId=1, canvasId=1)
+    const snap: FullSnapshotEvent = {
+      ...minSnapshot(),
+      node: {
+        nodeType: 1, nodeId: 1, tagName: 'html',
+        childNodes: [
+          { nodeType: 1, nodeId: 2, tagName: 'head', childNodes: [] },
+          {
+            nodeType: 1, nodeId: 3, tagName: 'body',
+            childNodes: [
+              { nodeType: 1, nodeId: 4, tagName: 'canvas', attributes: { width: '100', height: '100' }, childNodes: [] },
+            ],
+          },
+        ],
+      },
+    };
+    replayer.apply(snap);
+
+    // canvas-2d-init: register canvasId=1 mapped to nodeId=4
+    expect(() => replayer.apply({
+      type: 'canvas-2d-init', canvasId: 1, nodeId: 4, width: 100, height: 100, ts: 100,
+    })).not.toThrow();
+
+    // canvas-2d-prop: set fillStyle
+    expect(() => replayer.apply({
+      type: 'canvas-2d-prop', canvasId: 1, epoch: 0, prop: 'fillStyle', value: { k: 's', v: 'red' }, ts: 110,
+    })).not.toThrow();
+
+    // canvas-2d-call: fillRect
+    expect(() => replayer.apply({
+      type: 'canvas-2d-call', canvasId: 1, epoch: 0, method: 'fillRect',
+      args: [{ k: 'n', v: 0 }, { k: 'n', v: 0 }, { k: 'n', v: 100 }, { k: 'n', v: 100 }],
+      ts: 120,
+    })).not.toThrow();
+  });
+});
