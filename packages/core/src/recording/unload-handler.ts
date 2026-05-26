@@ -19,6 +19,7 @@ export class UnloadHandler {
     this.on(document, 'visibilitychange', () => {
       if (!document.hidden) return;
       this.worker?.postMessage({ type: 'flush' });
+      this.worker?.postMessage({ type: 'canvas-flush' });
     });
 
     this.on(window, 'pagehide', (e: Event) => {
