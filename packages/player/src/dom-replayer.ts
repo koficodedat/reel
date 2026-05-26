@@ -1,5 +1,6 @@
-import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_ } from '@reel/core';
+import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_, CanvasRecordingEvent } from '@reel/core';
 import { applyLetterbox, initDoc } from './iframe.js';
+import { CanvasReplayer } from './canvas-replayer.js';
 
 export interface DomReplayerOptions {
   iframe: HTMLIFrameElement;
@@ -23,6 +24,7 @@ export class DomReplayer {
   readonly #onCustom: ((event: CustomEvent_) => void) | undefined;
   readonly #onInteraction: ((type: 'click' | 'scroll' | 'input', target: string, ts: number) => void) | undefined;
   readonly #ResizeObserver: typeof ResizeObserver;
+  readonly #canvasReplayer: CanvasReplayer;
 
   #nodeMap = new Map<number, Node>();
   #sheetMap = new Map<number, CSSStyleSheet>();
@@ -38,6 +40,9 @@ export class DomReplayer {
     this.#onCustom = opts.onCustom;
     this.#onInteraction = opts.onInteraction;
     this.#ResizeObserver = opts.ResizeObserverCtor ?? window.ResizeObserver;
+    this.#canvasReplayer = new CanvasReplayer(
+      (nodeId) => this.#nodeMap.get(nodeId),
+    );
   }
 
   apply(event: RecordingEvent, url?: string): void {
@@ -167,12 +172,32 @@ export class DomReplayer {
         this.#onInteraction?.('click', describeNode(target), event.ts);
         break;
       }
+      case 'canvas-2d-init':
+      case 'canvas-epoch':
+      case 'canvas-2d-call':
+      case 'canvas-2d-prop':
+      case 'canvas-path2d-init':
+      case 'canvas-gradient-init':
+      case 'canvas-gradient-stop':
+      case 'canvas-pattern-init':
+      case 'canvas-offscreen-init':
+        this.#canvasReplayer.apply(event as CanvasRecordingEvent);
+        break;
       // Not yet replayed: keyboard, focus, selection, clipboard, drag, visibility
       default: break;
     }
   }
 
+  async preload(events: RecordingEvent[], sessionId: string): Promise<void> {
+    await this.#canvasReplayer.preloadBlobs(events, sessionId);
+  }
+
+  cacheBlob(key: string, imageData: ImageData): void {
+    this.#canvasReplayer.cacheBlob(key, imageData);
+  }
+
   #applySnapshot(event: FullSnapshotEvent, url: string): void {
+    this.#canvasReplayer.reset();
     const doc = this.#iframe.contentDocument!;
     this.#nodeMap.clear();
     this.#sheetMap.clear();
