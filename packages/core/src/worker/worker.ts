@@ -2,7 +2,7 @@ import { createSABViews } from '../transport/sab.js';
 import { createSlabViews } from '../transport/slab.js';
 import { readLoop } from './read-loop.js';
 import { decode } from '../transport/codec.js';
-import { openDB } from '../storage/idb.js';
+import { openDB, writeCanvasBlob } from '../storage/idb.js';
 import { EventStore } from './event-store.js';
 import type { RecordingEvent } from '../recording/events.js';
 import type { SlotProcessor } from './read-loop.js';
@@ -86,6 +86,47 @@ export function createMCHandler(
   };
 }
 
+interface CanvasBlobMessage {
+  type: 'canvas-blob';
+  hashHi: number; hashLo: number;
+  width: number; height: number;
+  data: ArrayBuffer;
+}
+
+// Exported for testability — creates a handler that writes pixel data to IDB canvas_blobs store.
+// db is opened lazily via openDB() so the factory needs no db argument.
+export function createCanvasBlobHandler(
+  sessionId: string,
+  writeFn: typeof writeCanvasBlob,
+  pendingBlobHashes: Set<string>,
+  pendingEvents: RecordingEvent[],
+  flushPending: (availableHashes: Set<string>) => void,
+): (msg: CanvasBlobMessage) => Promise<void> {
+  return async (msg: CanvasBlobMessage) => {
+    const db = await openDB();
+    await writeFn(db, sessionId, {
+      hashHi: msg.hashHi, hashLo: msg.hashLo,
+      width: msg.width, height: msg.height,
+      data: new Uint8Array(msg.data),
+    });
+    pendingBlobHashes.delete(`${msg.hashHi}:${msg.hashLo}`);
+    flushPending(pendingBlobHashes);
+  };
+}
+
+// Exported for testability — creates a handler for canvas-flush messages.
+// Drains pending IDB writes then acknowledges via post.
+export function createCanvasFlushHandler(
+  post: (msg: object) => void,
+  drain: () => Promise<void>,
+): (msg: { type: string }) => Promise<void> {
+  return async (msg: { type: string }) => {
+    if (msg.type !== 'canvas-flush') return;
+    await drain();
+    post({ type: 'canvas-flush-ack' });
+  };
+}
+
 // Guard: only run worker bootstrap when executing inside a real Worker context.
 // Importing this module in tests (Node/jsdom) must not call postMessage / access self.
 declare var WorkerGlobalScope: { new(): object; prototype: object } | undefined;
@@ -103,6 +144,24 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       );
       self.onmessage = mcHandler;
       await mcHandler(event);
+      return;
+    }
+
+    if (event.data.type === 'canvas-blob') {
+      const blobMsg = event.data as unknown as CanvasBlobMessage;
+      const db = await openDB().catch(() => null);
+      if (db) {
+        await writeCanvasBlob(db, '', {
+          hashHi: blobMsg.hashHi, hashLo: blobMsg.hashLo,
+          width: blobMsg.width, height: blobMsg.height,
+          data: new Uint8Array(blobMsg.data),
+        });
+      }
+      return;
+    }
+
+    if (event.data.type === 'canvas-flush') {
+      self.postMessage({ type: 'canvas-flush-ack' });
       return;
     }
 
