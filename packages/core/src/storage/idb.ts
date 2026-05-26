@@ -22,6 +22,10 @@ export function openDB(): Promise<IDBDatabase> {
         const store = db.createObjectStore('chunks', { keyPath: ['sessionId', 'chunkIndex'] });
         store.createIndex('by_session', 'sessionId', { unique: false });
       }
+      if (!db.objectStoreNames.contains('canvas_blobs')) {
+        const store = db.createObjectStore('canvas_blobs', { keyPath: ['sessionId', 'hashHi', 'hashLo'] });
+        store.createIndex('by_session', 'sessionId', { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -126,20 +130,28 @@ export function getSession(
 
 export function deleteSession(db: IDBDatabase, sessionId: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['sessions', 'chunks'], 'readwrite');
+    const tx = db.transaction(['sessions', 'chunks', 'canvas_blobs'], 'readwrite');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
     tx.objectStore('sessions').delete(sessionId);
     const range = IDBKeyRange.only(sessionId);
-    const req = tx.objectStore('chunks').index('by_session').openCursor(range);
-    req.onsuccess = () => {
-      const cursor = req.result;
+    const chunksReq = tx.objectStore('chunks').index('by_session').openCursor(range);
+    chunksReq.onsuccess = () => {
+      const cursor = chunksReq.result;
       if (!cursor) return;
       cursor.delete();
       cursor.continue();
     };
-    req.onerror = () => reject(req.error);
+    chunksReq.onerror = () => reject(chunksReq.error);
+    const blobsReq = tx.objectStore('canvas_blobs').index('by_session').openCursor(range);
+    blobsReq.onsuccess = () => {
+      const cursor = blobsReq.result;
+      if (!cursor) return;
+      cursor.delete();
+      cursor.continue();
+    };
+    blobsReq.onerror = () => reject(blobsReq.error);
   });
 }
 
@@ -214,5 +226,58 @@ export function updateSessionMetadata(
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(tx.error);
+  });
+}
+
+export interface CanvasBlobEntry {
+  sessionId: string;
+  hashHi: number;
+  hashLo: number;
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export function writeCanvasBlob(
+  db: IDBDatabase,
+  sessionId: string,
+  entry: Omit<CanvasBlobEntry, 'sessionId'>,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('canvas_blobs', 'readwrite');
+    tx.objectStore('canvas_blobs').put({ ...entry, sessionId });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export function readCanvasBlobsByHashes(
+  db: IDBDatabase,
+  sessionId: string,
+  hashes: Array<[hashHi: number, hashLo: number]>,
+): Promise<Array<{ hashHi: number; hashLo: number; width: number; height: number; data: ArrayBuffer }>> {
+  if (hashes.length === 0) return Promise.resolve([]);
+  return new Promise((resolve, reject) => {
+    const results: Array<{ hashHi: number; hashLo: number; width: number; height: number; data: ArrayBuffer }> = [];
+    const store = db.transaction('canvas_blobs', 'readonly').objectStore('canvas_blobs');
+    let remaining = hashes.length;
+    let hasError = false;
+    for (const [hashHi, hashLo] of hashes) {
+      const req = store.get([sessionId, hashHi, hashLo]);
+      req.onsuccess = () => {
+        if (hasError) return;
+        const record = req.result as CanvasBlobEntry | undefined;
+        if (record) {
+          results.push({
+            hashHi: record.hashHi, hashLo: record.hashLo,
+            width: record.width, height: record.height,
+            data: record.data.buffer.slice(record.data.byteOffset, record.data.byteOffset + record.data.byteLength),
+          });
+        }
+        if (--remaining === 0) resolve(results);
+      };
+      req.onerror = () => { hasError = true; reject(req.error); };
+    }
   });
 }
