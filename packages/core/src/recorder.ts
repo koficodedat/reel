@@ -17,7 +17,7 @@ import { resolveConfig } from './config/resolve.js';
 import { isSSR, NoOpRecorder } from './no-op-recorder.js';
 import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
 import { installRecording, uninstallRecording } from './recording/index.js';
-import { installCanvas2D, uninstallCanvas2D } from './recording/canvas/index.js';
+import { installCanvas2D, uninstallCanvas2D, teardownCanvas2D, updateCanvasBlobWorker } from './recording/canvas/index.js';
 import { nodeRegistry } from './recording/node-registry.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
@@ -256,6 +256,10 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
 
     if (transport === 'sab' && sab !== null && sab2 !== null) {
       newWorker.postMessage({ type: 'init', sab, sab2, capacity: cfg.eventQueue.capacity, sessionId: sessionId!, startedAt: startedAt!, url: recordingUrl!, heartbeatIntervalMs: cfg.worker.heartbeatIntervalMs });
+    }
+
+    if (typeof HTMLCanvasElement !== 'undefined' && cfg.canvas.enabled) {
+      updateCanvasBlobWorker(newWorker);
     }
 
     heartbeatMonitor = createHeartbeatMonitor(header!, {
@@ -644,7 +648,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     mcLifecycleHandler?.uninstall();
     shadowBuffer?.dispose();
     uninstallRecording();
-    void uninstallCanvas2D().catch(() => {});
+    if (typeof HTMLCanvasElement !== 'undefined' && cfg.canvas.enabled) teardownCanvas2D();
     dispatcher && removeDispatcher(dispatcher);
     state = 'discarding';
 

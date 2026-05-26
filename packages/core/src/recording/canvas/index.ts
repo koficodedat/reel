@@ -1,6 +1,6 @@
 import type { SessionRecorderConfig } from '../../config/types.js';
 import type { Dispatcher } from '../../dispatcher.js';
-import { interceptCanvas2D } from './interceptor.js';
+import { interceptCanvas2D, resetInterceptorState } from './interceptor.js';
 import { installOffscreenProxy, uninstallOffscreenProxy } from './offscreen.js';
 import { installImageBitmapInterception, uninstallImageBitmapInterception } from './image-bitmap.js';
 import { fnv1a64 } from './fnv1a.js';
@@ -168,6 +168,19 @@ export function installCanvas2D(
   installImageBitmapInterception(transferBlob, serializer);
 }
 
+export function updateCanvasBlobWorker(worker: Worker): void {
+  _blobWorker = worker;
+  _stopping = false;
+  const origOnMessage = worker.onmessage;
+  worker.onmessage = (e: MessageEvent) => {
+    if (e.data?.type === 'canvas-flush-ack' && _flushResolve) {
+      _flushResolve();
+      _flushResolve = null;
+    }
+    origOnMessage?.call(worker, e);
+  };
+}
+
 export async function uninstallCanvas2D(): Promise<void> {
   _stopping = true;
 
@@ -198,7 +211,26 @@ export async function uninstallCanvas2D(): Promise<void> {
     _flushResolve = null;
   }
 
+  resetInterceptorState();
   _blobWorker = null;
+}
+
+export function teardownCanvas2D(): void {
+  _stopping = true;
+  if (originalGetContext) {
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    originalGetContext = undefined;
+  }
+  if (originalTransferControl) {
+    (HTMLCanvasElement.prototype as any).transferControlToOffscreen = originalTransferControl;
+    originalTransferControl = undefined;
+  }
+  uninstallPath2DInterception();
+  uninstallOffscreenProxy();
+  uninstallImageBitmapInterception();
+  resetInterceptorState();
+  _blobWorker = null;
+  _flushResolve = null;
 }
 
 // Re-export RecordingEvent type for consumers that import from this module
