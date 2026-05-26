@@ -15,6 +15,8 @@ let _blobWorker: Worker | null = null;
 let _stopping = false;
 let _flushResolve: (() => void) | null = null;
 let originalGetContext: typeof HTMLCanvasElement.prototype.getContext | undefined;
+let originalTransferControl: typeof HTMLCanvasElement.prototype.transferControlToOffscreen | undefined;
+const canvasIdMap = new WeakMap<HTMLCanvasElement, number>();
 let _serializer: ArgSerializer | null = null;
 let _originalPath2D: typeof Path2D | undefined;
 
@@ -92,10 +94,50 @@ export function installCanvas2D(
   HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
     if (type === '2d' && dispatcher.active) {
       const canvasId = nextCanvasId++;
+      canvasIdMap.set(this, canvasId);
       interceptCanvas2D(this, canvasId, config, dispatcher, getNodeId, transferBlob, serializer);
     }
     return origProto.call(this, type as any, ...(rest as any[]));
   } as typeof HTMLCanvasElement.prototype.getContext;
+
+  if (typeof (HTMLCanvasElement.prototype as any).transferControlToOffscreen === 'function') {
+    originalTransferControl = (HTMLCanvasElement.prototype as any).transferControlToOffscreen;
+    const origTransfer = originalTransferControl!;
+
+    (HTMLCanvasElement.prototype as any).transferControlToOffscreen = function(this: HTMLCanvasElement) {
+      if (dispatcher.active) {
+        const canvasId = canvasIdMap.get(this);
+        if (canvasId !== undefined) {
+          const w = this.width;
+          const h = this.height;
+          if (w > 0 && h > 0) {
+            try {
+              const scratch = document.createElement('canvas');
+              scratch.width = w;
+              scratch.height = h;
+              const sctx = scratch.getContext('2d');
+              if (sctx) {
+                sctx.drawImage(this, 0, 0);
+                const imageData = sctx.getImageData(0, 0, w, h);
+                const [hashHi, hashLo] = transferBlob(imageData.data, w, h);
+                const epoch = 1;
+                dispatcher.record({
+                  type: 'canvas-epoch',
+                  canvasId,
+                  epoch,
+                  checkpoint: { hashHi, hashLo },
+                  ts: performance.now(),
+                });
+              }
+            } catch {
+              // SecurityError or other — skip snapshot silently
+            }
+          }
+        }
+      }
+      return origTransfer.call(this);
+    };
+  }
 
   installOffscreenProxy(config, dispatcher, getNodeId, transferBlob, serializer);
   installPath2DInterception(dispatcher, serializer);
@@ -108,6 +150,11 @@ export async function uninstallCanvas2D(): Promise<void> {
   if (originalGetContext) {
     HTMLCanvasElement.prototype.getContext = originalGetContext;
     originalGetContext = undefined;
+  }
+
+  if (originalTransferControl) {
+    (HTMLCanvasElement.prototype as any).transferControlToOffscreen = originalTransferControl;
+    originalTransferControl = undefined;
   }
 
   uninstallPath2DInterception();
