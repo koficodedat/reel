@@ -133,7 +133,7 @@ declare var WorkerGlobalScope: { new(): object; prototype: object } | undefined;
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   postMessage({ type: 'ready' });
 
-  self.onmessage = async (event: MessageEvent<InitMessage | MCInitMessage>) => {
+  self.onmessage = async (event: MessageEvent<InitMessage | MCInitMessage | CanvasBlobMessage | { type: 'canvas-flush' }>) => {
     if (event.data.type === 'mc-init') {
       const { sessionId, startedAt, url } = event.data;
       const db = await openDB().catch(() => null);
