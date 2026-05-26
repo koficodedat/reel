@@ -488,7 +488,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       }
 
       installRecording(cfg); // EventCapturer registers visibilitychange here
-      if (typeof HTMLCanvasElement !== 'undefined') {
+      if (typeof HTMLCanvasElement !== 'undefined' && cfg.canvas.enabled) {
         installCanvas2D(cfg, dispatcher!, (el) => nodeRegistry.getId(el as Node), spawnResult!.worker);
       }
 
