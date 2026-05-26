@@ -22,6 +22,9 @@ export type ReelFormatError = Error & {
 };
 
 export function assembleReelFile(header: ReelHeader, chunks: Uint8Array[]): Uint8Array {
+  // TODO: canvas blob pixel data (canvas_blobs IDB store) is not yet included in the assembled
+  // reel file. Canvas event log entries reference blobs by hash, but the pixel bytes themselves
+  // are omitted. Full canvas replay from an exported file is not yet supported.
   const enc = new TextEncoder();
   const sessionIdBytes = enc.encode(header.sessionId);
   const urlBytes = enc.encode(header.url);
