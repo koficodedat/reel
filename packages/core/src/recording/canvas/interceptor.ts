@@ -143,10 +143,51 @@ export function interceptCanvas2D(
 
     _state.proxyMap.set(canvas, proxy);
 
+    // Intercept canvas.width and canvas.height setters — assigning these clears the canvas
+    // and resets context state, so they must bump the epoch.
+    const widthDesc  = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width');
+    const heightDesc = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'height');
+
+    if (widthDesc?.set) {
+      Object.defineProperty(canvas, 'width', {
+        get() { return widthDesc.get!.call(canvas); },
+        set(value: number) {
+          widthDesc.set!.call(canvas, value);
+          if (dispatcher.active) incrementEpoch();
+        },
+        configurable: true,
+      });
+    }
+
+    if (heightDesc?.set) {
+      Object.defineProperty(canvas, 'height', {
+        get() { return heightDesc.get!.call(canvas); },
+        set(value: number) {
+          heightDesc.set!.call(canvas, value);
+          if (dispatcher.active) incrementEpoch();
+        },
+        configurable: true,
+      });
+    }
+
     // Clean up proxy reference when context is lost.
     canvas.addEventListener('contextlost', () => {
       _state.proxyMap.delete(canvas);
-    }, { once: true });
+    });
+
+    canvas.addEventListener('contextrestored', () => {
+      if (!dispatcher.active) return;
+      const nodeId = getNodeId(canvas) ?? 0;
+      dispatcher.record({
+        type: 'canvas-2d-init',
+        canvasId,
+        nodeId,
+        width: canvas.width,
+        height: canvas.height,
+        ts: performance.now(),
+      });
+      incrementEpoch();
+    });
 
     return proxy;
   } as typeof canvas.getContext;
