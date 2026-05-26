@@ -3,9 +3,19 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./src/index.ts"
+    },
+    "./canvas": {
+      "import": "./src/canvas.ts"
+    }
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:canvas": "node --input-type=module --eval \"import { build } from 'vite'; build({ build: { lib: { entry: 'src/canvas.ts', formats: ['es'], fileName: 'canvas' }, outDir: 'dist', rollupOptions: { external: [] }, minify: true }, logLevel: 'warn' })\"",
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:recording": "vitest run --config vitest.recording.config.ts",

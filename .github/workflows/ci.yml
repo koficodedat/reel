@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Core tests
+        run: pnpm --filter @reel/core test:all
+      - name: Player tests
+        run: pnpm --filter @reel/player test
+      - name: Typecheck
+        run: pnpm --filter @reel/core typecheck && pnpm --filter @reel/player typecheck
+
+  bundle-size:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - name: Build canvas entry
+        run: pnpm --filter @reel/core build:canvas
+      - name: Check canvas bundle size
+        run: |
+          SIZE=$(gzip -c packages/core/dist/canvas.js | wc -c)
+          echo "canvas bundle: ${SIZE} bytes (limit: 61440)"
+          [ "$SIZE" -le 61440 ] || (echo "FAIL: canvas bundle exceeds 60 KB min+gzip" && exit 1)
