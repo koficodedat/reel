@@ -2,11 +2,7 @@ import type { RecordingEvent, SerializedArg } from '../events.js';
 import type { SessionRecorderConfig } from '../../config/types.js';
 import { isCanvasMaskedCached } from './privacy.js';
 import type { ArgSerializer } from './arg-serializer.js';
-
-interface Dispatcher {
-  active: boolean;
-  record(event: RecordingEvent): void;
-}
+import type { Dispatcher } from '../../dispatcher.js';
 
 export interface Canvas2DProxyOptions {
   canvasId: number;

@@ -3,11 +3,7 @@ import type { RecordingEvent } from '../events.js';
 import { createCanvas2DProxy } from './proxy.js';
 import { populateMaskCache } from './privacy.js';
 import type { ArgSerializer } from './arg-serializer.js';
-
-interface Dispatcher {
-  active: boolean;
-  record(event: RecordingEvent): void;
-}
+import type { Dispatcher } from '../../dispatcher.js';
 
 type CanvasLike = HTMLCanvasElement;
 

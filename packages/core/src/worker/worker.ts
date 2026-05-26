@@ -93,8 +93,8 @@ interface CanvasBlobMessage {
   data: ArrayBuffer;
 }
 
-// Exported for testability — creates a handler that writes pixel data to IDB canvas_blobs store.
-// db is opened lazily via openDB() so the factory needs no db argument.
+// Exported for unit-testability. The live SAB worker bootstrap (WorkerGlobalScope section
+// below) uses equivalent inline code rather than calling this function directly.
 export function createCanvasBlobHandler(
   sessionId: string,
   writeFn: typeof writeCanvasBlob,
@@ -114,8 +114,8 @@ export function createCanvasBlobHandler(
   };
 }
 
-// Exported for testability — creates a handler for canvas-flush messages.
-// Drains pending IDB writes then acknowledges via post.
+// Exported for unit-testability. The live SAB worker bootstrap (WorkerGlobalScope section
+// below) uses equivalent inline code rather than calling this function directly.
 export function createCanvasFlushHandler(
   post: (msg: object) => void,
   drain: () => Promise<void>,
