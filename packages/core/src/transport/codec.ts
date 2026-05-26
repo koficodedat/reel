@@ -1,5 +1,5 @@
 import type {
-  RecordingEvent, SerializedNode, FormState,
+  RecordingEvent, SerializedNode, FormState, SerializedArg, PathSource,
 } from '../recording/events.js';
 import { PAYLOAD_OFFSET, FLAG_RETARGETED } from './sab-constants.js';
 
@@ -16,6 +16,15 @@ export const EVENT_TYPE = {
   CUSTOM          : 0x43,
   SHADOW_ROOT     : 0x44,
   RECORDING_GAP   : 0x45,
+  CANVAS_2D_INIT        : 0x50,
+  CANVAS_EPOCH          : 0x51,
+  CANVAS_2D_CALL        : 0x52,
+  CANVAS_2D_PROP        : 0x53,
+  CANVAS_PATH2D_INIT    : 0x54,
+  CANVAS_GRADIENT_INIT  : 0x55,
+  CANVAS_GRADIENT_STOP  : 0x56,
+  CANVAS_PATTERN_INIT   : 0x57,
+  CANVAS_OFFSCREEN_INIT : 0x58,
 } as const;
 
 const ENC = new TextEncoder();
@@ -111,6 +120,48 @@ class Reader {
     const s = DEC.decode(this.buf.subarray(this.pos, this.pos + n));
     this.pos += n;
     return s;
+  }
+}
+
+// ── SerializedArg encode / decode ────────────────────────────────────────────
+
+function encodeArg(w: Writer, arg: SerializedArg): void {
+  switch (arg.k) {
+    case 'null':      w.u8(0x00); break;
+    case 'n':         w.u8(0x01); w.f64(arg.v); break;
+    case 's':         w.u8(0x02); w.utf8(arg.v, 2); break;
+    case 'b':         w.u8(0x03); w.u8(arg.v ? 1 : 0); break;
+    case 'n[]':       w.u8(0x04); w.u8(arg.v.length); for (const n of arg.v) w.f64(n); break;
+    case 'canvas':    w.u8(0x10); w.u32(arg.canvasId); w.u32(arg.epoch); break;
+    case 'offscreen': w.u8(0x11); w.u32(arg.canvasId); break;
+    case 'path2d':    w.u8(0x12); w.u32(arg.pathId); break;
+    case 'gradient':  w.u8(0x13); w.u32(arg.gradientId); break;
+    case 'pattern':   w.u8(0x14); w.u32(arg.patternId); break;
+    case 'bitmap':    w.u8(0x15); w.u32(arg.hashHi); w.u32(arg.hashLo); break;
+    case 'video':     w.u8(0x16); w.u32(arg.hashHi); w.u32(arg.hashLo); break;
+    case 'idata':     w.u8(0x17); w.u32(arg.hashHi); w.u32(arg.hashLo); break;
+    case 'img':       w.u8(0x18); w.utf8(arg.src, 2); break;
+  }
+}
+
+function decodeArg(r: Reader): SerializedArg {
+  const tag = r.u8();
+  switch (tag) {
+    case 0x00: return { k: 'null' };
+    case 0x01: return { k: 'n', v: r.f64() };
+    case 0x02: return { k: 's', v: r.utf8(r.u16()) };
+    case 0x03: return { k: 'b', v: r.u8() === 1 };
+    case 0x04: { const c = r.u8(); const v: number[] = []; for (let i = 0; i < c; i++) v.push(r.f64()); return { k: 'n[]', v }; }
+    case 0x10: return { k: 'canvas', canvasId: r.u32(), epoch: r.u32() };
+    case 0x11: return { k: 'offscreen', canvasId: r.u32() };
+    case 0x12: return { k: 'path2d', pathId: r.u32() };
+    case 0x13: return { k: 'gradient', gradientId: r.u32() };
+    case 0x14: return { k: 'pattern', patternId: r.u32() };
+    case 0x15: return { k: 'bitmap', hashHi: r.u32(), hashLo: r.u32() };
+    case 0x16: return { k: 'video', hashHi: r.u32(), hashLo: r.u32() };
+    case 0x17: return { k: 'idata', hashHi: r.u32(), hashLo: r.u32() };
+    case 0x18: return { k: 'img', src: r.utf8(r.u16()) };
+    default: throw new RangeError(`unknown SerializedArg tag: 0x${tag.toString(16)}`);
   }
 }
 
@@ -510,16 +561,78 @@ export function encode(event: RecordingEvent): Uint8Array {
       w.u8(0x00);
       break;
     }
-    case 'canvas-2d-init':
-    case 'canvas-epoch':
-    case 'canvas-2d-call':
-    case 'canvas-2d-prop':
-    case 'canvas-path2d-init':
-    case 'canvas-gradient-init':
-    case 'canvas-gradient-stop':
-    case 'canvas-pattern-init':
+    case 'canvas-2d-init': {
+      eventTypeId = EVENT_TYPE.CANVAS_2D_INIT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.canvasId); w.u32(event.nodeId); w.u32(event.width); w.u32(event.height);
+      break;
+    }
+    case 'canvas-epoch': {
+      eventTypeId = EVENT_TYPE.CANVAS_EPOCH;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.canvasId); w.u32(event.epoch);
+      w.u8(event.checkpoint ? 1 : 0);
+      if (event.checkpoint) { w.u32(event.checkpoint.hashHi); w.u32(event.checkpoint.hashLo); }
+      break;
+    }
+    case 'canvas-2d-call': {
+      eventTypeId = EVENT_TYPE.CANVAS_2D_CALL;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.canvasId); w.u32(event.epoch);
+      w.utf8(event.method, 1);
+      w.u8(event.args.length);
+      for (const arg of event.args) encodeArg(w, arg);
+      break;
+    }
+    case 'canvas-2d-prop': {
+      eventTypeId = EVENT_TYPE.CANVAS_2D_PROP;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.canvasId); w.u32(event.epoch);
+      w.utf8(event.prop, 1);
+      encodeArg(w, event.value);
+      break;
+    }
+    case 'canvas-path2d-init': {
+      eventTypeId = EVENT_TYPE.CANVAS_PATH2D_INIT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.pathId);
+      if (event.source.kind === 'empty') {
+        w.u8(0);
+      } else if (event.source.kind === 'svg') {
+        w.u8(1); w.utf8(event.source.svgPath, 4);
+      } else {
+        w.u8(2); w.u32(event.source.sourceId);
+      }
+      break;
+    }
+    case 'canvas-gradient-init': {
+      eventTypeId = EVENT_TYPE.CANVAS_GRADIENT_INIT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.gradientId);
+      w.u8(event.kind === 'linear' ? 0 : event.kind === 'radial' ? 1 : 2);
+      w.u8(event.args.length);
+      for (const n of event.args) w.f64(n);
+      break;
+    }
+    case 'canvas-gradient-stop': {
+      eventTypeId = EVENT_TYPE.CANVAS_GRADIENT_STOP;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.gradientId); w.f64(event.offset); w.utf8(event.color, 1);
+      break;
+    }
+    case 'canvas-pattern-init': {
+      eventTypeId = EVENT_TYPE.CANVAS_PATTERN_INIT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.patternId);
+      encodeArg(w, event.source);
+      w.utf8(event.repetition, 1);
+      break;
+    }
     case 'canvas-offscreen-init': {
-      throw new RangeError(`canvas event codec not yet implemented: ${event.type}`);
+      eventTypeId = EVENT_TYPE.CANVAS_OFFSCREEN_INIT;
+      w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
+      w.u32(event.canvasId); w.u32(event.width); w.u32(event.height);
+      break;
     }
     default: {
       const _: never = event;
@@ -702,6 +815,56 @@ function decodeFromReader(r: Reader): RecordingEvent {
     case EVENT_TYPE.RECORDING_GAP: {
       r.u8(); // reason byte — always 0x00 ('worker-crash') for now
       return { type: 'recording-gap', reason: 'worker-crash', ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_2D_INIT: {
+      return { type: 'canvas-2d-init', canvasId: r.u32(), nodeId: r.u32(), width: r.u32(), height: r.u32(), ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_EPOCH: {
+      const canvasId = r.u32(); const epoch = r.u32();
+      const hasCheckpoint = r.u8();
+      const checkpoint = hasCheckpoint === 1 ? { hashHi: r.u32(), hashLo: r.u32() } : undefined;
+      return { type: 'canvas-epoch', canvasId, epoch, checkpoint, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_2D_CALL: {
+      const canvasId = r.u32(); const epoch = r.u32();
+      const method = r.utf8(r.u8());
+      const argCount = r.u8();
+      const args: SerializedArg[] = [];
+      for (let i = 0; i < argCount; i++) args.push(decodeArg(r));
+      return { type: 'canvas-2d-call', canvasId, epoch, method, args, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_2D_PROP: {
+      const canvasId = r.u32(); const epoch = r.u32();
+      const prop = r.utf8(r.u8());
+      const value = decodeArg(r);
+      return { type: 'canvas-2d-prop', canvasId, epoch, prop, value, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_PATH2D_INIT: {
+      const pathId = r.u32(); const sourceKind = r.u8();
+      let source: PathSource;
+      if (sourceKind === 0) { source = { kind: 'empty' }; }
+      else if (sourceKind === 1) { source = { kind: 'svg', svgPath: r.utf8(r.u32()) }; }
+      else { source = { kind: 'path', sourceId: r.u32() }; }
+      return { type: 'canvas-path2d-init', pathId, source, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_GRADIENT_INIT: {
+      const gradientId = r.u32(); const kindIdx = r.u8();
+      const kind = kindIdx === 0 ? 'linear' : kindIdx === 1 ? 'radial' : 'conic';
+      const argCount = r.u8();
+      const args: number[] = [];
+      for (let i = 0; i < argCount; i++) args.push(r.f64());
+      return { type: 'canvas-gradient-init', gradientId, kind, args, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_GRADIENT_STOP: {
+      const gradientId = r.u32(); const offset = r.f64(); const color = r.utf8(r.u8());
+      return { type: 'canvas-gradient-stop', gradientId, offset, color, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_PATTERN_INIT: {
+      const patternId = r.u32(); const source = decodeArg(r); const repetition = r.utf8(r.u8());
+      return { type: 'canvas-pattern-init', patternId, source, repetition, ts: tsRaw };
+    }
+    case EVENT_TYPE.CANVAS_OFFSCREEN_INIT: {
+      return { type: 'canvas-offscreen-init', canvasId: r.u32(), width: r.u32(), height: r.u32(), ts: tsRaw };
     }
     default:
       throw new RangeError(
