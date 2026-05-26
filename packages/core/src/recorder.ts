@@ -17,6 +17,8 @@ import { resolveConfig } from './config/resolve.js';
 import { isSSR, NoOpRecorder } from './no-op-recorder.js';
 import type { SessionRecorderConfigInput, SessionRecorderConfig } from './config/types.js';
 import { installRecording, uninstallRecording } from './recording/index.js';
+import { installCanvas2D, uninstallCanvas2D } from './recording/canvas/index.js';
+import { nodeRegistry } from './recording/node-registry.js';
 import { ShadowBuffer } from './recording/shadow-buffer.js';
 import { UnloadHandler } from './recording/unload-handler.js';
 import { MCLifecycleHandler } from './recording/mc-lifecycle.js';
@@ -486,6 +488,9 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
       }
 
       installRecording(cfg); // EventCapturer registers visibilitychange here
+      if (typeof HTMLCanvasElement !== 'undefined') {
+        installCanvas2D(cfg, dispatcher!, (el) => nodeRegistry.getId(el as Node), spawnResult!.worker);
+      }
 
       if (cfg.statsIntervalMs > 0) {
         statsTimer = setInterval(() => emit('stats', recorder.getStats()), cfg.statsIntervalMs);
@@ -536,6 +541,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     mcLifecycleHandler?.uninstall();
     shadowBuffer?.dispose();      // synchronous; removes from globalDispatchers
     uninstallRecording();
+    void uninstallCanvas2D().catch(() => {});
     dispatcher && removeDispatcher(dispatcher);
     state = 'stopping';
 
@@ -638,6 +644,7 @@ export function createRecorder(config: SessionRecorderConfigInput = {}): Recorde
     mcLifecycleHandler?.uninstall();
     shadowBuffer?.dispose();
     uninstallRecording();
+    void uninstallCanvas2D().catch(() => {});
     dispatcher && removeDispatcher(dispatcher);
     state = 'discarding';
 
