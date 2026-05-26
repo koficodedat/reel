@@ -67,8 +67,10 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         if (fetched.length > 0) blobs = fetched;
       }
       const transferables: Transferable[] = blobs?.map(b => b.data) ?? [];
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      postMessage({ type: 'events', events, chunkIndex: idx, coveredUntilMs, blobs }, { transfer: transferables } as any);
+      (self as unknown as { postMessage(data: unknown, options: { transfer: Transferable[] }): void }).postMessage(
+        { type: 'events', events, chunkIndex: idx, coveredUntilMs, blobs },
+        { transfer: transferables }
+      );
       lastPostedChunkIndex = idx;
     } catch (err) {
       postMessage({ type: 'error', message: String(err) });

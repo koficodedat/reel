@@ -219,6 +219,20 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     emit('error', new Error('worker init timeout'));
   }, 5000);
 
+  function applyCachedBlobs(blobs: WEventsMsg['blobs']): void {
+    if (!blobs) return;
+    for (const blob of blobs) {
+      if (blob.data.byteLength !== blob.width * blob.height * 4) {
+        console.warn('[reel] corrupt blob dimensions, skipping', blob.hashHi, blob.hashLo);
+        continue;
+      }
+      replayer.cacheBlob(
+        `${blob.hashHi}:${blob.hashLo}`,
+        new ImageData(new Uint8ClampedArray(blob.data), blob.width, blob.height)
+      );
+    }
+  }
+
   function mainHandler(e: MessageEvent): void {
     const msg = e.data as OutMsg;
 
@@ -238,15 +252,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
     }
 
     if (msg.type === 'events') {
-      if (msg.blobs) {
-        for (const blob of msg.blobs) {
-          if (blob.data.byteLength !== blob.width * blob.height * 4) {
-            console.warn('[reel] corrupt blob dimensions, skipping', blob.hashHi, blob.hashLo);
-            continue;
-          }
-          replayer.cacheBlob(`${blob.hashHi}:${blob.hashLo}`, new ImageData(new Uint8ClampedArray(blob.data), blob.width, blob.height));
-        }
-      }
+      applyCachedBlobs(msg.blobs);
       if (state === 'loading' && msg.events.some(ev => ev.type === 'full-snapshot')) {
         scheduler.push(msg.events, msg.coveredUntilMs);
         if (t0 === null) t0 = scheduler.getT0();
@@ -435,15 +441,7 @@ export function createPlayer(container: HTMLElement, config: PlayerConfig): Play
           if (msg.type === 'events') {
             seekEventsReceived = true;
             worker.postMessage({ type: 'consumed', chunkIndex: msg.chunkIndex });
-            if (msg.blobs) {
-              for (const blob of msg.blobs) {
-                if (blob.data.byteLength !== blob.width * blob.height * 4) {
-                  console.warn('[reel] corrupt blob dimensions, skipping', blob.hashHi, blob.hashLo);
-                  continue;
-                }
-                replayer.cacheBlob(`${blob.hashHi}:${blob.hashLo}`, new ImageData(new Uint8ClampedArray(blob.data), blob.width, blob.height));
-              }
-            }
+            applyCachedBlobs(msg.blobs);
 
             if (!targetReached) {
               for (const ev of msg.events) {
