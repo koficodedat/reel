@@ -22,6 +22,7 @@ export class CanvasReplayer {
   readonly #blobFetcher: BlobFetcher;
 
   readonly #canvases = new Map<number, CanvasEntry>();
+  #anyCanvas: CanvasEntry | undefined = undefined;
   readonly #paths   = new Map<number, Path2D>();
   readonly #grads   = new Map<number, CanvasGradient>();
   readonly #pats    = new Map<number, CanvasPattern | null>();
@@ -49,6 +50,7 @@ export class CanvasReplayer {
 
   reset(): void {
     this.#canvases.clear();
+    this.#anyCanvas = undefined;
     this.#paths.clear();
     this.#grads.clear();
     this.#pats.clear();
@@ -103,6 +105,7 @@ export class CanvasReplayer {
       return;
     }
     this.#canvases.set(event.canvasId, { canvas: node, ctx });
+    if (!this.#anyCanvas) this.#anyCanvas = { canvas: node, ctx };
   }
 
   #onOffscreenInit(event: { canvasId: number; width: number; height: number }): void {
@@ -115,6 +118,7 @@ export class CanvasReplayer {
       return;
     }
     this.#canvases.set(event.canvasId, { canvas, ctx });
+    if (!this.#anyCanvas) this.#anyCanvas = { canvas, ctx };
   }
 
   #onEpoch(event: { canvasId: number; epoch: number; checkpoint?: { hashHi: number; hashLo: number } }): void {
@@ -183,7 +187,7 @@ export class CanvasReplayer {
 
   #onGradientInit(event: { gradientId: number; kind: 'linear' | 'radial' | 'conic'; args: number[] }): void {
     // Need a context to create a gradient — use any registered canvas
-    const entry = [...this.#canvases.values()][0];
+    const entry = this.#anyCanvas;
     if (!entry) {
       console.warn('[CanvasReplayer] canvas-gradient-init: no registered canvas available for gradientId', event.gradientId);
       return;
@@ -211,7 +215,7 @@ export class CanvasReplayer {
   }
 
   #onPatternInit(event: { patternId: number; source: SerializedArg; repetition: string }): void {
-    const entry = [...this.#canvases.values()][0];
+    const entry = this.#anyCanvas;
     if (!entry) {
       console.warn('[CanvasReplayer] canvas-pattern-init: no registered canvas for patternId', event.patternId);
       return;
