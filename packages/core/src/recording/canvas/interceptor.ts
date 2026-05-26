@@ -169,6 +169,8 @@ export function interceptCanvas2D(
     // Clean up proxy reference when context is lost.
     canvas.addEventListener('contextlost', () => {
       _state.proxyMap.delete(canvas);
+      try { delete (canvas as any).width; } catch {}
+      try { delete (canvas as any).height; } catch {}
     });
 
     canvas.addEventListener('contextrestored', () => {
