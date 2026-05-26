@@ -1,6 +1,7 @@
 import type { RecordingEvent, FullSnapshotEvent, SerializedNode, FormState, NetworkRequestEvent, ConsoleEvent, ErrorEvent_, CustomEvent_, CanvasRecordingEvent } from '@reel/core';
 import { applyLetterbox, initDoc } from './iframe.js';
 import { CanvasReplayer } from './canvas-replayer.js';
+import type { BlobFetcher } from './canvas-replayer.js';
 
 export interface DomReplayerOptions {
   iframe: HTMLIFrameElement;
