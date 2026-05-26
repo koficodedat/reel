@@ -4,6 +4,8 @@ type BlobFetcher = (hashes: [number, number][], sessionId: string) => Promise<Ar
 
 type GetNode = (nodeId: number) => Node | undefined;
 
+const defaultBlobFetcher: BlobFetcher = async () => [];
+
 interface CanvasEntry {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -23,8 +25,9 @@ export class CanvasReplayer {
   readonly #grads   = new Map<number, CanvasGradient>();
   readonly #pats    = new Map<number, CanvasPattern | null>();
   readonly #blobs   = new Map<string, ImageData>();
+  readonly #imgCache = new Map<string, HTMLImageElement>();
 
-  constructor(getNode: GetNode, blobFetcher: BlobFetcher) {
+  constructor(getNode: GetNode, blobFetcher: BlobFetcher = defaultBlobFetcher) {
     this.#getNode = getNode;
     this.#blobFetcher = blobFetcher;
   }
@@ -48,6 +51,7 @@ export class CanvasReplayer {
     this.#paths.clear();
     this.#grads.clear();
     this.#pats.clear();
+    this.#imgCache.clear();
     // blobs are intentionally retained across resets (they are content-addressed)
   }
 
@@ -73,8 +77,12 @@ export class CanvasReplayer {
     if (missing.size === 0) return;
 
     const results = await this.#blobFetcher([...missing.values()], sessionId);
-    for (const r of results) {
-      this.#blobs.set(`${r.hashHi}:${r.hashLo}`, r.data);
+    for (const blob of results) {
+      if (blob.data.byteLength !== blob.width * blob.height * 4) {
+        console.warn('[reel] corrupt blob dimensions, skipping', blob.hashHi, blob.hashLo);
+        continue;
+      }
+      this.#blobs.set(`${blob.hashHi}:${blob.hashLo}`, blob.data);
     }
   }
 
@@ -297,9 +305,12 @@ export class CanvasReplayer {
       }
 
       case 'img': {
-        const img = new Image();
-        img.src = arg.src;
-        return img;
+        if (!this.#imgCache.has(arg.src)) {
+          const img = new Image();
+          img.src = arg.src;
+          this.#imgCache.set(arg.src, img);
+        }
+        return this.#imgCache.get(arg.src)!;
       }
 
       default:
@@ -314,9 +325,12 @@ export class CanvasReplayer {
         return entry ? entry.canvas : null;
       }
       case 'img': {
-        const img = new Image();
-        img.src = arg.src;
-        return img;
+        if (!this.#imgCache.has(arg.src)) {
+          const img = new Image();
+          img.src = arg.src;
+          this.#imgCache.set(arg.src, img);
+        }
+        return this.#imgCache.get(arg.src)!;
       }
       default:
         return null;
