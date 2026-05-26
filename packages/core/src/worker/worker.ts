@@ -7,6 +7,8 @@ import { EventStore } from './event-store.js';
 import type { RecordingEvent } from '../recording/events.js';
 import type { SlotProcessor } from './read-loop.js';
 
+const MAX_PENDING_BLOB_WRITES = 500;
+
 interface InitMessage {
   type:      'init';
   sab:       SharedArrayBuffer;
@@ -93,8 +95,9 @@ interface CanvasBlobMessage {
   data: ArrayBuffer;
 }
 
-// Exported for unit-testability. The live SAB worker bootstrap (WorkerGlobalScope section
-// below) uses equivalent inline code rather than calling this function directly.
+// Exported for unit-testability only. The live SAB/MC worker bootstrap uses inline equivalents
+// that share the same pendingBlobWrites array with the flush handler — the exported form
+// cannot share that array, so the two implementations intentionally diverge.
 export function createCanvasBlobHandler(
   sessionId: string,
   writeFn: typeof writeCanvasBlob,
@@ -114,8 +117,9 @@ export function createCanvasBlobHandler(
   };
 }
 
-// Exported for unit-testability. The live SAB worker bootstrap (WorkerGlobalScope section
-// below) uses equivalent inline code rather than calling this function directly.
+// Exported for unit-testability only. The live SAB/MC worker bootstrap uses inline equivalents
+// that share the same pendingBlobWrites array with the flush handler — the exported form
+// cannot share that array, so the two implementations intentionally diverge.
 export function createCanvasFlushHandler(
   post: (msg: object) => void,
   drain: () => Promise<void>,
@@ -158,6 +162,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
             }))
             .catch(() => {});
           mcPendingBlobWrites.push(p);
+          if (mcPendingBlobWrites.length > MAX_PENDING_BLOB_WRITES) mcPendingBlobWrites.splice(0, mcPendingBlobWrites.length - MAX_PENDING_BLOB_WRITES);
           return;
         }
 
@@ -199,6 +204,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
           }))
           .catch(() => {});
         pendingBlobWrites.push(p);
+        if (pendingBlobWrites.length > MAX_PENDING_BLOB_WRITES) pendingBlobWrites.splice(0, pendingBlobWrites.length - MAX_PENDING_BLOB_WRITES);
         return;
       }
 
