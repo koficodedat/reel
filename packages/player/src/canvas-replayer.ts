@@ -1,6 +1,7 @@
 import type { CanvasRecordingEvent, SerializedArg, RecordingEvent } from '@reel/core';
 
-type BlobFetcher = (hashes: [number, number][], sessionId: string) => Promise<Array<{ hashHi: number; hashLo: number; data: ImageData }>>;
+export type BlobEntry = { hashHi: number; hashLo: number; width: number; height: number; data: ArrayBuffer };
+export type BlobFetcher = (hashes: Array<[number, number]>, sessionId: string) => Promise<BlobEntry[]>;
 
 type GetNode = (nodeId: number) => Node | undefined;
 
@@ -82,7 +83,7 @@ export class CanvasReplayer {
         console.warn('[reel] corrupt blob dimensions, skipping', blob.hashHi, blob.hashLo);
         continue;
       }
-      this.#blobs.set(`${blob.hashHi}:${blob.hashLo}`, blob.data);
+      this.#blobs.set(`${blob.hashHi}:${blob.hashLo}`, new ImageData(new Uint8ClampedArray(blob.data), blob.width, blob.height));
     }
   }
 
