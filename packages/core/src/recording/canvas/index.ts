@@ -1,0 +1,98 @@
+import type { SessionRecorderConfig } from '../../config/types.js';
+import type { Dispatcher } from '../../dispatcher.js';
+import { interceptCanvas2D } from './interceptor.js';
+import { installOffscreenProxy, uninstallOffscreenProxy } from './offscreen.js';
+import { installImageBitmapInterception, uninstallImageBitmapInterception } from './image-bitmap.js';
+import { fnv1a64 } from './fnv1a.js';
+import { ArgSerializer } from './arg-serializer.js';
+import type { RecordingEvent } from '../events.js';
+
+type GetNodeIdFn = (el: Element) => number | undefined;
+
+let nextCanvasId = 1;
+const transferredHashes = new Set<string>();
+let _blobWorker: Worker | null = null;
+let _stopping = false;
+let _flushResolve: (() => void) | null = null;
+let originalGetContext: typeof HTMLCanvasElement.prototype.getContext | undefined;
+let _serializer: ArgSerializer | null = null;
+
+function transferBlob(data: Uint8ClampedArray, width: number, height: number): [number, number] {
+  if (_stopping || !_blobWorker) return [0, 0];
+  const [hashHi, hashLo] = fnv1a64(data);
+  const key = `${hashHi}:${hashLo}`;
+  if (!transferredHashes.has(key)) {
+    transferredHashes.add(key);
+    const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    _blobWorker.postMessage({ type: 'canvas-blob', hashHi, hashLo, width, height, data: buffer }, [buffer]);
+  }
+  return [hashHi, hashLo];
+}
+
+export function installCanvas2D(
+  config: SessionRecorderConfig,
+  dispatcher: Dispatcher,
+  getNodeId: GetNodeIdFn,
+  blobWorker: Worker,
+): void {
+  _blobWorker = blobWorker;
+  _stopping = false;
+  transferredHashes.clear();
+  nextCanvasId = 1;
+  _serializer = new ArgSerializer();
+
+  const serializer = _serializer;
+
+  const origOnMessage = blobWorker.onmessage;
+  blobWorker.onmessage = (e: MessageEvent) => {
+    if (e.data?.type === 'canvas-flush-ack' && _flushResolve) {
+      _flushResolve();
+      _flushResolve = null;
+    }
+    origOnMessage?.call(blobWorker, e);
+  };
+
+  originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const origProto = originalGetContext;
+
+  HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+    if (type === '2d' && dispatcher.active) {
+      const canvasId = nextCanvasId++;
+      interceptCanvas2D(this, canvasId, config, dispatcher, getNodeId, transferBlob, serializer);
+    }
+    return origProto.call(this, type as any, ...(rest as any[]));
+  } as typeof HTMLCanvasElement.prototype.getContext;
+
+  installOffscreenProxy(config, dispatcher, getNodeId, transferBlob, serializer);
+  installImageBitmapInterception(transferBlob, serializer);
+}
+
+export async function uninstallCanvas2D(): Promise<void> {
+  _stopping = true;
+
+  if (originalGetContext) {
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    originalGetContext = undefined;
+  }
+
+  uninstallOffscreenProxy();
+  uninstallImageBitmapInterception();
+
+  if (!_blobWorker) return;
+
+  const flushPromise = new Promise<void>((resolve) => { _flushResolve = resolve; });
+  _blobWorker.postMessage({ type: 'canvas-flush' });
+
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2000));
+  await Promise.race([flushPromise, timeout]);
+
+  if (_flushResolve) {
+    console.warn('[reel] canvas-flush-ack not received within 2000ms; proceeding with stop');
+    _flushResolve = null;
+  }
+
+  _blobWorker = null;
+}
+
+// Re-export RecordingEvent type for consumers that import from this module
+export type { RecordingEvent };
