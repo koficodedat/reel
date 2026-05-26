@@ -3,7 +3,7 @@ import { createCanvas2DProxy, DRAWING_METHODS } from '../../../src/recording/can
 import type { SessionRecorderConfig } from '../../../src/config/types.js';
 import type { RecordingEvent } from '../../../src/recording/events.js';
 import { resetMaskCache } from '../../../src/recording/canvas/privacy.js';
-import { ArgSerializer, resetArgSerializer } from '../../../src/recording/canvas/arg-serializer.js';
+import { ArgSerializer } from '../../../src/recording/canvas/arg-serializer.js';
 
 function makeConfig(mask = false): SessionRecorderConfig {
   return {
@@ -45,7 +45,7 @@ describe('unmasked canvas proxy', () => {
   let proxy: CanvasRenderingContext2D;
 
   beforeEach(() => {
-    resetMaskCache(); resetArgSerializer();
+    resetMaskCache();
     events = [];
     const dispatcher = { active: true, record: (e: RecordingEvent) => events.push(e) };
     const canvas = makeCanvas(false);
@@ -100,7 +100,7 @@ describe('masked canvas proxy', () => {
   let ctx: CanvasRenderingContext2D;
 
   beforeEach(() => {
-    resetMaskCache(); resetArgSerializer();
+    resetMaskCache();
     events = [];
     const dispatcher = { active: true, record: (e: RecordingEvent) => events.push(e) };
     const canvas = makeCanvas(true);

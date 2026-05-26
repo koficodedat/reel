@@ -1,13 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
-  ArgSerializer, resetArgSerializer,
+  ArgSerializer,
 } from '../../../src/recording/canvas/arg-serializer.js';
 import type { SerializedArg } from '../../../src/recording/events.js';
 
 let serializer: ArgSerializer;
 
 beforeEach(() => {
-  resetArgSerializer();
   serializer = new ArgSerializer();
 });
 

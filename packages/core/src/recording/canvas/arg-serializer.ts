@@ -1,33 +1,29 @@
 import type { SerializedArg, PathSource } from '../events.js';
 
-let nextPathId     = 1;
-let nextGradientId = 1;
-let nextPatternId  = 1;
-
-export function resetArgSerializer(): void {
-  nextPathId = 1; nextGradientId = 1; nextPatternId = 1;
-}
-
 export class ArgSerializer {
   readonly #path2dRegistry   = new WeakMap<object, number>();
   readonly #gradientRegistry = new WeakMap<object, number>();
   readonly #patternRegistry  = new WeakMap<object, number>();
   readonly #blobRegistry     = new WeakMap<object, [number, number]>();
 
+  #nextPathId     = 1;
+  #nextGradientId = 1;
+  #nextPatternId  = 1;
+
   registerPath2D(path: object, _source: PathSource): number {
-    const id = nextPathId++;
+    const id = this.#nextPathId++;
     this.#path2dRegistry.set(path, id);
     return id;
   }
 
   registerGradient(grad: object): number {
-    const id = nextGradientId++;
+    const id = this.#nextGradientId++;
     this.#gradientRegistry.set(grad, id);
     return id;
   }
 
   registerPattern(pat: object): number {
-    const id = nextPatternId++;
+    const id = this.#nextPatternId++;
     this.#patternRegistry.set(pat, id);
     return id;
   }

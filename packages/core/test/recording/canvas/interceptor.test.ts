@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { interceptCanvas2D, resetInterceptorState } from '../../../src/recording/canvas/interceptor.js';
 import type { SessionRecorderConfig } from '../../../src/config/types.js';
 import type { RecordingEvent } from '../../../src/recording/events.js';
-import { ArgSerializer, resetArgSerializer } from '../../../src/recording/canvas/arg-serializer.js';
+import { ArgSerializer } from '../../../src/recording/canvas/arg-serializer.js';
 import { resetMaskCache } from '../../../src/recording/canvas/privacy.js';
 
 function makeConfig(maxEpochCalls = 5000, maxCheckpointPixels = 2_000_000): SessionRecorderConfig {
@@ -36,7 +36,6 @@ function makeCanvasWithCtx() {
 beforeEach(() => {
   resetInterceptorState();
   resetMaskCache();
-  resetArgSerializer();
 });
 
 describe('interceptCanvas2D', () => {
