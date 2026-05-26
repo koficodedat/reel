@@ -1,4 +1,4 @@
-import { openDB, getSession, getLastChunkIndex, readChunk, decodeChunk } from '@reel/core';
+import { openDB, getSession, getLastChunkIndex, readChunk, decodeChunk, readCanvasBlobsByHashes } from '@reel/core';
 import { hasTs } from '../scheduler.js';
 import type { RecordingEvent } from '@reel/core';
 
@@ -21,6 +21,25 @@ export function computeCoveredUntilMs(events: RecordingEvent[]): number {
   return max;
 }
 
+export function collectBlobHashes(events: RecordingEvent[]): Array<[number, number]> {
+  const hashes: Array<[number, number]> = [];
+  const seen = new Set<string>();
+  for (const ev of events) {
+    if (ev.type === 'canvas-2d-call') {
+      for (const arg of ev.args) {
+        if (arg.k === 'bitmap' || arg.k === 'video' || arg.k === 'idata') {
+          const key = `${arg.hashHi}:${arg.hashLo}`;
+          if (!seen.has(key)) { seen.add(key); hashes.push([arg.hashHi, arg.hashLo]); }
+        }
+      }
+    } else if (ev.type === 'canvas-epoch' && ev.checkpoint) {
+      const key = `${ev.checkpoint.hashHi}:${ev.checkpoint.hashLo}`;
+      if (!seen.has(key)) { seen.add(key); hashes.push([ev.checkpoint.hashHi, ev.checkpoint.hashLo]); }
+    }
+  }
+  return hashes;
+}
+
 // ── Worker bootstrap ─────────────────────────────────────────────────────────
 
 // @ts-ignore WorkerGlobalScope is only available in worker context
@@ -41,7 +60,15 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
     try {
       const events = decodeChunk(chunk);
       const coveredUntilMs = computeCoveredUntilMs(events);
-      postMessage({ type: 'events', events, chunkIndex: idx, coveredUntilMs });
+      const blobHashes = collectBlobHashes(events);
+      let blobs: Array<{ hashHi: number; hashLo: number; width: number; height: number; data: ArrayBuffer }> | undefined;
+      if (blobHashes.length > 0) {
+        const fetched = await readCanvasBlobsByHashes(db!, sessionId, blobHashes);
+        if (fetched.length > 0) blobs = fetched;
+      }
+      const transferables: Transferable[] = blobs?.map(b => b.data) ?? [];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      postMessage({ type: 'events', events, chunkIndex: idx, coveredUntilMs, blobs }, { transfer: transferables } as any);
       lastPostedChunkIndex = idx;
     } catch (err) {
       postMessage({ type: 'error', message: String(err) });
