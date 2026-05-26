@@ -272,7 +272,7 @@ export function readCanvasBlobsByHashes(
           results.push({
             hashHi: record.hashHi, hashLo: record.hashLo,
             width: record.width, height: record.height,
-            data: record.data.buffer.slice(record.data.byteOffset, record.data.byteOffset + record.data.byteLength),
+            data: record.data.buffer.slice(record.data.byteOffset, record.data.byteOffset + record.data.byteLength) as ArrayBuffer,
           });
         }
         if (--remaining === 0) resolve(results);
