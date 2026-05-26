@@ -16,6 +16,40 @@ let _stopping = false;
 let _flushResolve: (() => void) | null = null;
 let originalGetContext: typeof HTMLCanvasElement.prototype.getContext | undefined;
 let _serializer: ArgSerializer | null = null;
+let _originalPath2D: typeof Path2D | undefined;
+
+function installPath2DInterception(dispatcher: Dispatcher, serializer: ArgSerializer): void {
+  if (typeof globalThis.Path2D === 'undefined') return;
+  _originalPath2D = globalThis.Path2D;
+  const Orig = _originalPath2D;
+
+  globalThis.Path2D = new Proxy(Orig, {
+    construct(target, args) {
+      const path = Reflect.construct(target, args) as Path2D;
+      let source: import('../events.js').PathSource;
+      if (args[0] instanceof Orig) {
+        const sourceId = serializer.getPath2DId(args[0]);
+        source = sourceId !== undefined ? { kind: 'path', sourceId } : { kind: 'empty' };
+      } else if (typeof args[0] === 'string') {
+        source = { kind: 'svg', svgPath: args[0] };
+      } else {
+        source = { kind: 'empty' };
+      }
+      const pathId = serializer.registerPath2D(path, source);
+      if (dispatcher.active) {
+        dispatcher.record({ type: 'canvas-path2d-init', pathId, source, ts: performance.now() });
+      }
+      return path;
+    },
+  }) as unknown as typeof Path2D;
+}
+
+function uninstallPath2DInterception(): void {
+  if (_originalPath2D) {
+    globalThis.Path2D = _originalPath2D;
+    _originalPath2D = undefined;
+  }
+}
 
 function transferBlob(data: Uint8ClampedArray, width: number, height: number): [number, number] {
   if (_stopping || !_blobWorker) return [0, 0];
@@ -64,6 +98,7 @@ export function installCanvas2D(
   } as typeof HTMLCanvasElement.prototype.getContext;
 
   installOffscreenProxy(config, dispatcher, getNodeId, transferBlob, serializer);
+  installPath2DInterception(dispatcher, serializer);
   installImageBitmapInterception(transferBlob, serializer);
 }
 
@@ -75,6 +110,7 @@ export async function uninstallCanvas2D(): Promise<void> {
     originalGetContext = undefined;
   }
 
+  uninstallPath2DInterception();
   uninstallOffscreenProxy();
   uninstallImageBitmapInterception();
 

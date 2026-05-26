@@ -39,11 +39,11 @@ export const DRAWING_METHODS: ReadonlySet<string> = new Set([
 const EPOCH_METHODS: ReadonlySet<string> = new Set(['clearRect', 'reset']);
 
 function makeCall(canvasId: number, epoch: number, method: string, args: SerializedArg[]): RecordingEvent {
-  return { type: 'canvas-2d-call', canvasId, epoch, method, args, ts: Date.now() };
+  return { type: 'canvas-2d-call', canvasId, epoch, method, args, ts: performance.now() };
 }
 
 function makeProp(canvasId: number, epoch: number, prop: string, value: SerializedArg): RecordingEvent {
-  return { type: 'canvas-2d-prop', canvasId, epoch, prop, value, ts: Date.now() };
+  return { type: 'canvas-2d-prop', canvasId, epoch, prop, value, ts: performance.now() };
 }
 
 export function createCanvas2DProxy(
@@ -65,6 +65,43 @@ export function createCanvas2DProxy(
         const result = (value as Function).apply(target, args);
 
         if (!dispatcher.active) return result;
+
+        // Handle gradient factories: register gradient and emit init event
+        if (
+          methodName === 'createLinearGradient' ||
+          methodName === 'createRadialGradient' ||
+          methodName === 'createConicGradient'
+        ) {
+          if (result != null) {
+            const gradientId = serializer.registerGradient(result);
+            const kind = methodName === 'createLinearGradient' ? 'linear'
+                       : methodName === 'createRadialGradient' ? 'radial' : 'conic';
+            dispatcher.record({ type: 'canvas-gradient-init', gradientId, kind, args: (args as number[]), ts: performance.now() });
+            const origAddColorStop = (result as CanvasGradient).addColorStop.bind(result);
+            (result as CanvasGradient).addColorStop = function(offset: number, color: string) {
+              origAddColorStop(offset, color);
+              if (dispatcher.active) {
+                dispatcher.record({ type: 'canvas-gradient-stop', gradientId, offset, color, ts: performance.now() });
+              }
+            };
+          }
+          return result;
+        }
+
+        // Handle pattern factory: register pattern and emit init event
+        if (methodName === 'createPattern') {
+          if (result != null) {
+            const patternId = serializer.registerPattern(result);
+            dispatcher.record({
+              type: 'canvas-pattern-init',
+              patternId,
+              source: serializer.serializeArg(args[0]),
+              repetition: (args[1] as string) ?? '',
+              ts: performance.now(),
+            });
+          }
+          return result;
+        }
 
         try {
           const masked = isCanvasMaskedCached(canvas, config);

@@ -16,6 +16,10 @@ export class ArgSerializer {
     return id;
   }
 
+  getPath2DId(path: object): number | undefined {
+    return this.#path2dRegistry.get(path);
+  }
+
   registerGradient(grad: object): number {
     const id = this.#nextGradientId++;
     this.#gradientRegistry.set(grad, id);
