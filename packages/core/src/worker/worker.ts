@@ -147,24 +147,6 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       return;
     }
 
-    if (event.data.type === 'canvas-blob') {
-      const blobMsg = event.data as unknown as CanvasBlobMessage;
-      const db = await openDB().catch(() => null);
-      if (db) {
-        await writeCanvasBlob(db, '', {
-          hashHi: blobMsg.hashHi, hashLo: blobMsg.hashLo,
-          width: blobMsg.width, height: blobMsg.height,
-          data: new Uint8Array(blobMsg.data),
-        });
-      }
-      return;
-    }
-
-    if (event.data.type === 'canvas-flush') {
-      self.postMessage({ type: 'canvas-flush-ack' });
-      return;
-    }
-
     if (event.data.type !== 'init') return;
 
     const { sab, sab2, capacity, sessionId, startedAt, url } = event.data;
@@ -175,7 +157,34 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
 
     // Replace handler so post-init messages reach store via closure.
     // Init-handler's async frame continues below (readLoop → close → worker-stopped).
-    self.onmessage = createFlushHandler(store);
+    const pendingBlobWrites: Promise<void>[] = [];
+
+    self.onmessage = async (event: MessageEvent) => {
+      const type = (event.data as { type?: string })?.type;
+
+      if (type === 'canvas-blob') {
+        const msg = event.data as CanvasBlobMessage;
+        const p = openDB()
+          .then(db => writeCanvasBlob(db, sessionId, {
+            hashHi: msg.hashHi, hashLo: msg.hashLo,
+            width: msg.width, height: msg.height,
+            data: new Uint8Array(msg.data),
+          }))
+          .catch(() => {});
+        pendingBlobWrites.push(p);
+        return;
+      }
+
+      if (type === 'canvas-flush') {
+        await Promise.all(pendingBlobWrites.splice(0));
+        self.postMessage({ type: 'canvas-flush-ack' });
+        return;
+      }
+
+      if (type === 'flush') {
+        await store.flush();
+      }
+    };
 
     const processSlot = createProcessSlot(store, (_event: RecordingEvent): void => {});
     await readLoop(header, slots, capacity, processSlot, slabHeader, slabData);
