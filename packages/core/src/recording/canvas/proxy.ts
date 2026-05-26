@@ -52,6 +52,8 @@ export function createCanvas2DProxy(
 ): CanvasRenderingContext2D {
   const { canvasId, canvas, config, dispatcher, getEpoch, onEpochMethod, onDrawCall, serializer } = opts;
 
+  const wrapperCache = new Map<string, (...args: unknown[]) => unknown>();
+
   return new Proxy(ctx, {
     get(target, prop) {
       const value = (target as any)[prop];
@@ -60,7 +62,11 @@ export function createCanvas2DProxy(
 
       const methodName = typeof prop === 'string' ? prop : String(prop);
 
-      return function (this: unknown, ...args: unknown[]) {
+      // Return cached wrapper if available — avoids per-access closure allocation in hot paths
+      const cached = wrapperCache.get(methodName);
+      if (cached) return cached;
+
+      const wrapper = function (this: unknown, ...args: unknown[]) {
         // Always call through to the real context
         const result = (value as Function).apply(target, args);
 
@@ -134,6 +140,8 @@ export function createCanvas2DProxy(
 
         return result;
       };
+      wrapperCache.set(methodName, wrapper);
+      return wrapper;
     },
 
     set(target, prop, value) {
