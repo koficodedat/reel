@@ -99,7 +99,7 @@ describe('canvas-2d-init', () => {
     const fillRectSpy = vi.spyOn(canvas.getContext('2d')!, 'fillRect');
     // Re-init to get the ctx recorded
     replayer.apply({ type: 'canvas-2d-call', canvasId: 1, epoch: 0, method: 'fillRect', args: [{ k: 'n', v: 0 }, { k: 'n', v: 0 }, { k: 'n', v: 10 }, { k: 'n', v: 10 }], ts: 1 });
-    // The call should not throw
+    expect(fillRectSpy).toHaveBeenCalledWith(0, 0, 10, 10);
   });
 
   it('logs warning and skips when nodeId resolves to non-canvas element', () => {
@@ -130,6 +130,27 @@ describe('canvas-epoch (no checkpoint)', () => {
     replayer.apply({ type: 'canvas-2d-init', canvasId: 1, nodeId: 1, width: 100, height: 100, ts: 0 });
     // Should not throw
     replayer.apply({ type: 'canvas-epoch', canvasId: 1, epoch: 1, ts: 1 });
+  });
+});
+
+describe('canvas-epoch with checkpoint', () => {
+  it('calls putImageData on the canvas context when checkpoint blob is available', () => {
+    const { replayer, nodeMap } = makeReplayer();
+    const canvas = makeCanvas(10, 10);
+    nodeMap.set(1, canvas);
+    replayer.apply({ type: 'canvas-2d-init', canvasId: 1, nodeId: 1, width: 10, height: 10, ts: 0 });
+
+    const ctx = canvas.getContext('2d')!;
+    const putImageDataSpy = vi.spyOn(ctx, 'putImageData');
+
+    // Pre-load the blob using cacheBlob (content-addressed by hashHi:hashLo)
+    const pixelData = new Uint8ClampedArray(10 * 10 * 4);
+    const imageData = new ImageData(pixelData, 10, 10);
+    replayer.cacheBlob('1:2', imageData);
+
+    replayer.apply({ type: 'canvas-epoch', canvasId: 1, epoch: 1, checkpoint: { hashHi: 1, hashLo: 2 }, ts: 1 });
+
+    expect(putImageDataSpy).toHaveBeenCalledWith(imageData, 0, 0);
   });
 });
 

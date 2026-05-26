@@ -17,6 +17,9 @@ function makeCtx(): CanvasRenderingContext2D {
     fillStyle: '#000', canvas: { width: 100, height: 100 } as HTMLCanvasElement,
     fillRect: vi.fn(), save: vi.fn(), restore: vi.fn(), translate: vi.fn(),
     fill: vi.fn(), stroke: vi.fn(), clearRect: vi.fn(),
+    createLinearGradient: vi.fn().mockReturnValue({
+      addColorStop: vi.fn(),
+    }),
   };
   return ctx as CanvasRenderingContext2D;
 }
@@ -135,5 +138,43 @@ describe('masked canvas proxy', () => {
   it('still calls through to real context', () => {
     (proxy.fillRect as ReturnType<typeof vi.fn>)(0, 0, 100, 100);
     expect(ctx.fillRect).toHaveBeenCalled();
+  });
+});
+
+describe('gradient factory interception', () => {
+  let events: RecordingEvent[];
+  let proxy: CanvasRenderingContext2D;
+
+  beforeEach(() => {
+    resetMaskCache();
+    events = [];
+    const dispatcher = { active: true, record: (e: RecordingEvent) => events.push(e) };
+    const canvas = makeCanvas(false);
+    const ctx = makeCtx();
+    const serializer = new ArgSerializer();
+    proxy = createCanvas2DProxy(ctx, {
+      canvasId: 1, canvas, config: makeConfig(false), dispatcher,
+      getEpoch: () => 0,
+      onEpochMethod: vi.fn(),
+      onDrawCall: vi.fn(),
+      serializer,
+    });
+  });
+
+  it('emits canvas-gradient-init when createLinearGradient is called', () => {
+    (proxy.createLinearGradient as ReturnType<typeof vi.fn>)(0, 0, 100, 0);
+    const initEvent = events.find(e => e.type === 'canvas-gradient-init');
+    expect(initEvent).toBeDefined();
+    expect((initEvent as any).kind).toBe('linear');
+    expect((initEvent as any).gradientId).toEqual(expect.any(Number));
+  });
+
+  it('emits canvas-gradient-stop when addColorStop is called on the returned gradient', () => {
+    const gradient = (proxy.createLinearGradient as ReturnType<typeof vi.fn>)(0, 0, 100, 0);
+    gradient.addColorStop(0, '#ff0000');
+    const stopEvent = events.find(e => e.type === 'canvas-gradient-stop');
+    expect(stopEvent).toBeDefined();
+    expect((stopEvent as any).offset).toBe(0);
+    expect((stopEvent as any).color).toBe('#ff0000');
   });
 });
