@@ -57,9 +57,7 @@ describe('installCanvas2D wiring', () => {
 
     installCanvas2D(makeConfig(), dispatcher, getNodeId, blobWorker);
 
-    // First call: prototype override installs per-canvas interceptor, returns stub ctx.
-    canvas.getContext('2d');
-    // Second call: instance interceptor runs, emits canvas-2d-init, returns proxy.
+    // Single call returns proxy and emits canvas-2d-init.
     canvas.getContext('2d');
 
     const init = events.find(e => e.type === 'canvas-2d-init');
@@ -81,7 +79,6 @@ describe('installCanvas2D wiring', () => {
 
     installCanvas2D(makeConfig(), dispatcher, getNodeId, blobWorker);
 
-    canvas.getContext('2d');
     canvas.getContext('2d');
 
     expect(events.filter(e => e.type === 'canvas-2d-init')).toHaveLength(0);
