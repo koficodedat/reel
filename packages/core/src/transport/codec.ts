@@ -510,6 +510,17 @@ export function encode(event: RecordingEvent): Uint8Array {
       w.u8(0x00);
       break;
     }
+    case 'canvas-2d-init':
+    case 'canvas-epoch':
+    case 'canvas-2d-call':
+    case 'canvas-2d-prop':
+    case 'canvas-path2d-init':
+    case 'canvas-gradient-init':
+    case 'canvas-gradient-stop':
+    case 'canvas-pattern-init':
+    case 'canvas-offscreen-init': {
+      throw new RangeError(`canvas event codec not yet implemented: ${event.type}`);
+    }
     default: {
       const _: never = event;
       throw new RangeError(`unknown event type: ${(event as RecordingEvent & { type: string }).type}`);

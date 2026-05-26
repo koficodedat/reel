@@ -40,6 +40,8 @@ export interface SessionRecorderConfigInput {
     quality?: 'exact' | 'adaptive';
     mask?: boolean;
     maskSelectors?: string[];
+    maxEpochCalls?: number;
+    maxCheckpointPixels?: number;
   };
   replay?: {
     animationSync?: 'frame-perfect' | 'approximate';
@@ -122,7 +124,7 @@ export interface SessionRecorderConfig {
     batchSizeMs: number;
     maxRespawns: number;
   };
-  canvas: { enabled: boolean; webgl: boolean; targetFPS: number; quality: 'exact' | 'adaptive'; mask: boolean; maskSelectors: string[]; };
+  canvas: { enabled: boolean; webgl: boolean; targetFPS: number; quality: 'exact' | 'adaptive'; mask: boolean; maskSelectors: string[]; maxEpochCalls: number; maxCheckpointPixels: number; };
   replay: { animationSync: 'frame-perfect' | 'approximate'; approximateDropThreshold: number; defaultSpeed: number; allowScrubbing: boolean; fastForwardCoalesce: boolean; };
   storage: {
     type: 'local' | 'remote' | 'both';

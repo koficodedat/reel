@@ -85,6 +85,42 @@ export type CSSInlineEvent = {
   ts: number;
 };
 
+export type PathSource =
+  | { kind: 'empty' }
+  | { kind: 'svg'; svgPath: string }
+  | { kind: 'path'; sourceId: number }
+
+export type SerializedArg =
+  | { k: 'n';        v: number }
+  | { k: 's';        v: string }
+  | { k: 'b';        v: boolean }
+  | { k: 'null' }
+  | { k: 'n[]';      v: number[] }
+  | { k: 'img';      src: string }
+  | { k: 'canvas';   canvasId: number; epoch: number }
+  | { k: 'offscreen'; canvasId: number }
+  | { k: 'path2d';   pathId: number }
+  | { k: 'gradient'; gradientId: number }
+  | { k: 'pattern';  patternId: number }
+  | { k: 'bitmap';   hashHi: number; hashLo: number }
+  | { k: 'video';    hashHi: number; hashLo: number }
+  | { k: 'idata';    hashHi: number; hashLo: number }
+
+export type Canvas2DInitEvent       = { type: 'canvas-2d-init';       canvasId: number; nodeId: number; width: number; height: number; ts: number }
+export type CanvasEpochEvent        = { type: 'canvas-epoch';          canvasId: number; epoch: number; checkpoint?: { hashHi: number; hashLo: number }; ts: number }
+export type Canvas2DCallEvent       = { type: 'canvas-2d-call';        canvasId: number; epoch: number; method: string; args: SerializedArg[]; ts: number }
+export type Canvas2DPropEvent       = { type: 'canvas-2d-prop';        canvasId: number; epoch: number; prop: string; value: SerializedArg; ts: number }
+export type CanvasPath2DInitEvent   = { type: 'canvas-path2d-init';    pathId: number; source: PathSource; ts: number }
+export type CanvasGradientInitEvent = { type: 'canvas-gradient-init';  gradientId: number; kind: 'linear' | 'radial' | 'conic'; args: number[]; ts: number }
+export type CanvasGradientStopEvent = { type: 'canvas-gradient-stop';  gradientId: number; offset: number; color: string; ts: number }
+export type CanvasPatternInitEvent  = { type: 'canvas-pattern-init';   patternId: number; source: SerializedArg; repetition: string; ts: number }
+export type CanvasOffscreenInitEvent = { type: 'canvas-offscreen-init'; canvasId: number; width: number; height: number; ts: number }
+
+export type CanvasRecordingEvent =
+  | Canvas2DInitEvent | CanvasEpochEvent | Canvas2DCallEvent | Canvas2DPropEvent
+  | CanvasPath2DInitEvent | CanvasGradientInitEvent | CanvasGradientStopEvent
+  | CanvasPatternInitEvent | CanvasOffscreenInitEvent
+
 export type RecordingEvent =
   | FullSnapshotEvent
   | CSSInlineEvent
@@ -93,7 +129,10 @@ export type RecordingEvent =
   | ResizeEvent_ | VisibilityEvent_ | SelectionEvent_ | NavigationEvent_
   | ClipboardEvent_ | DragEvent_ | CSSInsertEvent | CSSDeleteEvent | CSSReplaceEvent
   | NetworkRequestEvent | ConsoleEvent | ErrorEvent_ | CustomEvent_
-  | ShadowRootEvent | RecordingGapEvent;
+  | ShadowRootEvent | RecordingGapEvent
+  | Canvas2DInitEvent | CanvasEpochEvent | Canvas2DCallEvent | Canvas2DPropEvent
+  | CanvasPath2DInitEvent | CanvasGradientInitEvent | CanvasGradientStopEvent
+  | CanvasPatternInitEvent | CanvasOffscreenInitEvent;
 
 export interface FormState {
   liveValue?: string;
