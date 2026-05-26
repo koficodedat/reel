@@ -131,7 +131,9 @@ function encodeArg(w: Writer, arg: SerializedArg): void {
     case 'n':         w.u8(0x01); w.f64(arg.v); break;
     case 's':         w.u8(0x02); w.utf8(arg.v, 2); break;
     case 'b':         w.u8(0x03); w.u8(arg.v ? 1 : 0); break;
-    case 'n[]':       w.u8(0x04); w.u8(arg.v.length); for (const n of arg.v) w.f64(n); break;
+    case 'n[]':
+      if (arg.v.length > 255) throw new RangeError(`n[] arg length ${arg.v.length} exceeds 255`);
+      w.u8(0x04); w.u8(arg.v.length); for (const n of arg.v) w.f64(n); break;
     case 'canvas':    w.u8(0x10); w.u32(arg.canvasId); w.u32(arg.epoch); break;
     case 'offscreen': w.u8(0x11); w.u32(arg.canvasId); break;
     case 'path2d':    w.u8(0x12); w.u32(arg.pathId); break;
@@ -580,6 +582,7 @@ export function encode(event: RecordingEvent): Uint8Array {
       w.u8(eventTypeId); w.u8(flags); w.f64(event.ts);
       w.u32(event.canvasId); w.u32(event.epoch);
       w.utf8(event.method, 1);
+      if (event.args.length > 255) throw new RangeError(`canvas-2d-call args length ${event.args.length} exceeds 255`);
       w.u8(event.args.length);
       for (const arg of event.args) encodeArg(w, arg);
       break;
