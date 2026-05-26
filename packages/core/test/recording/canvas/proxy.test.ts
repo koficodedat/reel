@@ -20,6 +20,7 @@ function makeCtx(): CanvasRenderingContext2D {
     createLinearGradient: vi.fn().mockReturnValue({
       addColorStop: vi.fn(),
     }),
+    createPattern: vi.fn().mockReturnValue({ _tag: 'mock-pattern' }),
   };
   return ctx as CanvasRenderingContext2D;
 }
@@ -138,6 +139,27 @@ describe('masked canvas proxy', () => {
   it('still calls through to real context', () => {
     (proxy.fillRect as ReturnType<typeof vi.fn>)(0, 0, 100, 100);
     expect(ctx.fillRect).toHaveBeenCalled();
+  });
+});
+
+describe('pattern factory interception', () => {
+  it('emits canvas-pattern-init when createPattern is called', () => {
+    resetMaskCache();
+    const events: RecordingEvent[] = [];
+    const dispatcher = { active: true, record: (e: RecordingEvent) => events.push(e) };
+    const canvas = makeCanvas(false);
+    const ctx = makeCtx();
+    const serializer = new ArgSerializer();
+    const proxy = createCanvas2DProxy(ctx, {
+      canvasId: 1, canvas, config: makeConfig(false), dispatcher,
+      getEpoch: () => 0, onEpochMethod: vi.fn(), onDrawCall: vi.fn(), serializer,
+    });
+
+    (proxy.createPattern as ReturnType<typeof vi.fn>)(canvas, 'repeat');
+
+    const initEvent = events.find(e => e.type === 'canvas-pattern-init');
+    expect(initEvent).toBeDefined();
+    expect((initEvent as any).patternId).toEqual(expect.any(Number));
   });
 });
 

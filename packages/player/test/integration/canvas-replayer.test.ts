@@ -251,6 +251,61 @@ describe('preloadBlobs', () => {
   });
 });
 
+describe('registered-id happy paths', () => {
+  it('gradient: canvas-gradient-init + canvas-gradient-stop calls addColorStop on gradient', () => {
+    const { replayer, nodeMap } = makeReplayer();
+    const canvas = makeCanvas(10, 10);
+    nodeMap.set(1, canvas);
+    replayer.apply({ type: 'canvas-2d-init', canvasId: 1, nodeId: 1, width: 10, height: 10, ts: 0 });
+
+    const ctx = canvas.getContext('2d')!;
+    const mockGrad = { addColorStop: vi.fn() };
+    (ctx.createLinearGradient as ReturnType<typeof vi.fn>).mockReturnValue(mockGrad);
+
+    replayer.apply({ type: 'canvas-gradient-init', gradientId: 1, kind: 'linear', args: [0, 0, 100, 0], ts: 1 });
+    replayer.apply({ type: 'canvas-gradient-stop', gradientId: 1, offset: 0, color: '#ff0000', ts: 2 });
+
+    expect(mockGrad.addColorStop).toHaveBeenCalledWith(0, '#ff0000');
+  });
+
+  it('pattern: canvas-pattern-init with null source registers pattern; no warn on prop event', () => {
+    const { replayer, nodeMap } = makeReplayer();
+    const canvas = makeCanvas(10, 10);
+    nodeMap.set(1, canvas);
+    replayer.apply({ type: 'canvas-2d-init', canvasId: 1, nodeId: 1, width: 10, height: 10, ts: 0 });
+
+    replayer.apply({
+      type: 'canvas-pattern-init', patternId: 1,
+      source: { k: 'null' },
+      repetition: 'repeat',
+      ts: 1,
+    });
+
+    // source { k: 'null' } resolves to null source → pats.set(1, null)
+    // prop event with patternId: 1 should resolve to null (not undefined) → no warn
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    replayer.apply({ type: 'canvas-2d-prop', canvasId: 1, epoch: 0, prop: 'fillStyle', value: { k: 'pattern', patternId: 1 }, ts: 2 });
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('path2d: canvas-path2d-init registers path; fill call uses registered Path2D', () => {
+    const { replayer, nodeMap } = makeReplayer();
+    const canvas = makeCanvas(10, 10);
+    nodeMap.set(1, canvas);
+    replayer.apply({ type: 'canvas-2d-init', canvasId: 1, nodeId: 1, width: 10, height: 10, ts: 0 });
+
+    const ctx = canvas.getContext('2d')!;
+    const fillSpy = vi.spyOn(ctx, 'fill');
+
+    replayer.apply({ type: 'canvas-path2d-init', pathId: 1, source: { kind: 'svg', svgPath: 'M 0 0' }, ts: 1 });
+    replayer.apply({ type: 'canvas-2d-call', canvasId: 1, epoch: 0, method: 'fill', args: [{ k: 'path2d', pathId: 1 }], ts: 2 });
+
+    // fill should have been called with a Path2D instance
+    expect(fillSpy).toHaveBeenCalledWith(expect.any(Path2D));
+  });
+});
+
 describe('reset', () => {
   it('clears all internal maps', () => {
     const { replayer, nodeMap } = makeReplayer();

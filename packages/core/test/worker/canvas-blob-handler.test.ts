@@ -52,6 +52,9 @@ describe('createCanvasFlushHandler', () => {
   });
 });
 
+// MC transport canvas-blob handling (worker.ts self.onmessage after mc-init) requires a real
+// Worker context — covered by tier-2 integration tests, not exercisable as a unit test.
+
 describe('flushPendingEvents ordering', () => {
   it('invokes flushPending with updated hash set after write', async () => {
     const writeCanvasBlob = vi.fn().mockResolvedValue(undefined);
