@@ -16,7 +16,7 @@ let _stopping = false;
 let _flushResolve: (() => void) | null = null;
 let originalGetContext: typeof HTMLCanvasElement.prototype.getContext | undefined;
 let originalTransferControl: typeof HTMLCanvasElement.prototype.transferControlToOffscreen | undefined;
-const canvasIdMap = new WeakMap<HTMLCanvasElement, number>();
+let canvasIdMap = new WeakMap<HTMLCanvasElement, number>();
 let _serializer: ArgSerializer | null = null;
 let _originalPath2D: typeof Path2D | undefined;
 
@@ -53,11 +53,16 @@ function uninstallPath2DInterception(): void {
   }
 }
 
+const MAX_TRANSFERRED_HASHES = 10_000;
+
 function transferBlob(data: Uint8ClampedArray, width: number, height: number): [number, number] {
   if (_stopping || !_blobWorker) return [0, 0];
   const [hashHi, hashLo] = fnv1a64(data);
   const key = `${hashHi}:${hashLo}`;
   if (!transferredHashes.has(key)) {
+    if (transferredHashes.size >= MAX_TRANSFERRED_HASHES) {
+      transferredHashes.clear();
+    }
     transferredHashes.add(key);
     const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
     _blobWorker.postMessage({ type: 'canvas-blob', hashHi, hashLo, width, height, data: buffer }, [buffer]);
@@ -75,6 +80,7 @@ export function installCanvas2D(
   _stopping = false;
   transferredHashes.clear();
   nextCanvasId = 1;
+  canvasIdMap = new WeakMap<HTMLCanvasElement, number>();
   _serializer = new ArgSerializer();
 
   const serializer = _serializer;
@@ -90,12 +96,30 @@ export function installCanvas2D(
 
   originalGetContext = HTMLCanvasElement.prototype.getContext;
   const origProto = originalGetContext;
+  // Tracks canvases whose instance override is currently executing getContext('2d').
+  // This breaks the cycle: prototype override → instance override → prototype override.
+  const reentrantSet = new WeakSet<HTMLCanvasElement>();
 
   HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
     if (type === '2d' && dispatcher.active) {
-      const canvasId = nextCanvasId++;
-      canvasIdMap.set(this, canvasId);
-      interceptCanvas2D(this, canvasId, config, dispatcher, getNodeId, transferBlob, serializer);
+      // Re-entrant call from the instance override — delegate directly to native.
+      if (reentrantSet.has(this)) {
+        return origProto.call(this, type as any, ...(rest as any[]));
+      }
+      if (!canvasIdMap.has(this)) {
+        const canvasId = nextCanvasId++;
+        canvasIdMap.set(this, canvasId);
+        interceptCanvas2D(this, canvasId, config, dispatcher, getNodeId, transferBlob, serializer);
+      }
+      // Call the instance override installed by interceptCanvas2D — returns the proxy.
+      // Mark re-entrant so if the instance override calls back into this prototype override
+      // (to reach the native getContext), it falls through to origProto.call above.
+      reentrantSet.add(this);
+      try {
+        return (this.getContext as Function)(type, ...rest);
+      } finally {
+        reentrantSet.delete(this);
+      }
     }
     return origProto.call(this, type as any, ...(rest as any[]));
   } as typeof HTMLCanvasElement.prototype.getContext;
@@ -110,7 +134,7 @@ export function installCanvas2D(
         if (canvasId !== undefined) {
           const w = this.width;
           const h = this.height;
-          if (w > 0 && h > 0) {
+          if (w > 0 && h > 0 && w * h <= config.canvas.maxCheckpointPixels) {
             try {
               const scratch = document.createElement('canvas');
               scratch.width = w;
